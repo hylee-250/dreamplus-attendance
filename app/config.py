@@ -1,7 +1,6 @@
 import os
-import re
+import secrets
 from dataclasses import dataclass, field
-from datetime import date
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -9,17 +8,6 @@ from dotenv import load_dotenv
 load_dotenv()
 
 KST = ZoneInfo("Asia/Seoul")
-
-
-def parse_members(raw: str) -> list[str]:
-    seen: set[str] = set()
-    members: list[str] = []
-    for name in re.split(r"[,\n]", raw or ""):
-        name = name.strip()
-        if name and name not in seen:
-            seen.add(name)
-            members.append(name)
-    return members
 
 
 def normalize_db_url(url: str) -> str:
@@ -30,19 +18,39 @@ def normalize_db_url(url: str) -> str:
     return url
 
 
-def _date(key: str, default: str) -> date:
-    return date.fromisoformat(os.getenv(key, default).strip())
+def _env(key: str, default: str = "") -> str:
+    return os.getenv(key, default).strip()
 
 
 @dataclass(frozen=True)
 class Settings:
-    app_title: str = field(default_factory=lambda: os.getenv("APP_TITLE", "잠언 필사 챌린지"))
-    members: list[str] = field(default_factory=lambda: parse_members(os.getenv("MEMBERS", "")))
+    brand: str = field(default_factory=lambda: _env("BRAND", "DREAM PLUS"))
+    group_name: str = field(default_factory=lambda: _env("GROUP_NAME", "은혜다락방"))
     database_url: str = field(
-        default_factory=lambda: normalize_db_url(os.getenv("DATABASE_URL", "sqlite:///./local.db"))
+        default_factory=lambda: normalize_db_url(_env("DATABASE_URL") or "sqlite:///./local.db")
     )
-    start_date: date = field(default_factory=lambda: _date("START_DATE", "2026-10-01"))
-    end_date: date = field(default_factory=lambda: _date("END_DATE", "2026-11-30"))
+    leader_code: str = field(default_factory=lambda: _env("LEADER_CODE"))
+    admin_code: str = field(default_factory=lambda: _env("ADMIN_CODE"))
+    # Without SECRET_KEY, sessions survive only until the next restart.
+    secret_key: str = field(default_factory=lambda: _env("SECRET_KEY") or secrets.token_urlsafe(32))
+    anthropic_api_key: str = field(default_factory=lambda: _env("ANTHROPIC_API_KEY"))
+    claude_model: str = field(default_factory=lambda: _env("CLAUDE_MODEL", "claude-sonnet-5-5"))
+
+    @property
+    def codes_configured(self) -> bool:
+        return bool(self.leader_code and self.admin_code)
+
+    @property
+    def effective_leader_code(self) -> str:
+        return self.leader_code or "1111"
+
+    @property
+    def effective_admin_code(self) -> str:
+        return self.admin_code or "0000"
+
+    @property
+    def ai_enabled(self) -> bool:
+        return bool(self.anthropic_api_key)
 
 
 settings = Settings()

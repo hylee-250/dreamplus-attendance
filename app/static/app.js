@@ -1,8 +1,3 @@
-function toggleTheme() {
-  const dark = document.documentElement.classList.toggle("dark");
-  localStorage.setItem("theme", dark ? "dark" : "light");
-}
-
 let toastTimer;
 function showToast(message) {
   const box = document.getElementById("toast");
@@ -12,57 +7,83 @@ function showToast(message) {
   el.textContent = message;
   box.appendChild(el);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (box.innerHTML = ""), 2200);
-}
-
-function celebrate() {
-  const canvas = document.getElementById("confetti");
-  const ctx = canvas.getContext("2d");
-  canvas.width = innerWidth;
-  canvas.height = innerHeight;
-  const colors = ["#059669", "#f59e0b", "#10b981", "#fbbf24", "#0ea5e9", "#f43f5e"];
-  const pieces = Array.from({ length: 160 }, () => ({
-    x: Math.random() * canvas.width,
-    y: -20 - Math.random() * canvas.height * 0.5,
-    w: 6 + Math.random() * 6,
-    h: 8 + Math.random() * 8,
-    vy: 2 + Math.random() * 4,
-    vx: -2 + Math.random() * 4,
-    rot: Math.random() * Math.PI,
-    vr: -0.2 + Math.random() * 0.4,
-    color: colors[(Math.random() * colors.length) | 0],
-  }));
-  const start = performance.now();
-  (function frame(t) {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    for (const p of pieces) {
-      p.x += p.vx;
-      p.y += p.vy;
-      p.rot += p.vr;
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(p.rot);
-      ctx.fillStyle = p.color;
-      ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
-      ctx.restore();
-    }
-    if (t - start < 4000) requestAnimationFrame(frame);
-    else ctx.clearRect(0, 0, canvas.width, canvas.height);
-  })(start);
+  toastTimer = setTimeout(() => (box.innerHTML = ""), 2000);
 }
 
 document.body.addEventListener("toast", (e) => {
   showToast(e.detail.message);
-  if (e.detail.celebrate) celebrate();
-  if (navigator.vibrate) navigator.vibrate(15);
+  if (navigator.vibrate) navigator.vibrate(12);
+});
+document.body.addEventListener("htmx:responseError", () => showToast("저장하지 못했어요. 잠시 후 다시 시도해 주세요."));
+document.body.addEventListener("htmx:sendError", () => showToast("인터넷 연결을 확인해 주세요."));
+
+function autoGrow(ta) {
+  ta.style.height = "auto";
+  ta.style.height = ta.scrollHeight + 2 + "px";
+}
+document.querySelectorAll("textarea.autogrow").forEach((ta) => {
+  autoGrow(ta);
+  ta.addEventListener("input", () => autoGrow(ta));
 });
 
-document.body.addEventListener("htmx:responseError", () => {
-  showToast("저장하지 못했어요. 잠시 후 다시 시도해 주세요.");
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-copy]");
+  if (!btn) return;
+  const text = document.getElementById(btn.dataset.copy).value;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  showToast("복사했어요. 카톡에 붙여넣기 하세요.");
 });
-document.body.addEventListener("htmx:sendError", () => {
-  showToast("인터넷 연결을 확인해 주세요.");
-});
+
+function setupImageExport({ button, card, filename }) {
+  const btn = document.getElementById(button);
+  const el = document.getElementById(card);
+  if (!btn || !el) return;
+  const dialog = document.getElementById("image-dialog");
+  const preview = document.getElementById("image-preview");
+  const download = document.getElementById("image-download");
+  const share = document.getElementById("image-share");
+  let file = null;
+
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    btn.querySelector(".when-idle").classList.add("hidden");
+    btn.querySelector(".when-busy").classList.remove("hidden");
+    try {
+      await document.fonts.ready;
+      const blob = await modernScreenshot.domToBlob(el, { scale: 2, backgroundColor: "#f5f0e6", type: "image/png" });
+      const url = URL.createObjectURL(blob);
+      file = new File([blob], filename, { type: "image/png" });
+      preview.src = url;
+      download.href = url;
+      download.download = filename;
+      share.classList.toggle("hidden", !(navigator.canShare && navigator.canShare({ files: [file] })));
+      dialog.showModal();
+    } catch (err) {
+      console.error(err);
+      showToast("이미지를 만들지 못했어요. 다시 시도해 주세요.");
+    } finally {
+      btn.disabled = false;
+      btn.querySelector(".when-idle").classList.remove("hidden");
+      btn.querySelector(".when-busy").classList.add("hidden");
+    }
+  });
+
+  share.addEventListener("click", async () => {
+    if (!file) return;
+    try {
+      await navigator.share({ files: [file], title: filename });
+    } catch {}
+  });
+}
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});

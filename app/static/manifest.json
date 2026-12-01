@@ -1,11 +1,11 @@
 {
-  "name": "잠언 필사 챌린지",
-  "short_name": "잠언 필사",
-  "description": "잠언 31장 필사 진도를 함께 체크해요",
+  "name": "다락방 출석부",
+  "short_name": "출석부",
+  "description": "순별 출석 체크와 기도제목 정리",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#fafaf9",
-  "theme_color": "#065f46",
+  "background_color": "#f5f0e6",
+  "theme_color": "#4a3b28",
   "lang": "ko",
   "icons": [
     { "src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }

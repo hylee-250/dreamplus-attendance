@@ -1,0 +1,197 @@
+"""Claude API 연동. 키가 없으면 규칙 기반으로 간단히 나눠 주는 대체 모드로 동작합니다."""
+
+import re
+from dataclasses import dataclass
+
+import anthropic
+
+from .config import settings
+
+RAW_MAX = 8000
+
+ORGANIZE_SYSTEM = """당신은 교회 대학청년부 순장을 돕는 비서입니다.
+순장이 순모임에서 받아 적은 기도제목 메모(카톡 복붙, 줄임말, 섞인 순서 등)를 순원별로 정리합니다.
+
+규칙:
+- 순원 명단에 있는 이름과 매칭하세요. '성혜', '지혁이', '해성 형'처럼 이름 일부·애칭으로 불러도 명단의 정확한 이름으로 바꿉니다.
+- 명단에 없는 사람이면 메모에 적힌 이름을 그대로 쓰세요.
+- 각 사람의 기도제목은 '- '로 시작하는 짧은 항목들로 씁니다. 한 항목은 한 가지 제목만 담습니다.
+- 말투는 "~하도록", "~을 위해", "~할 수 있도록"처럼 기도제목에 쓰는 담백한 명사형 어미로 통일합니다.
+- 본인이 말한 내용과 의도만 담고, 없는 내용·신앙적 해석·조언을 덧붙이지 마세요. 민감한 내용도 순화하거나 빼지 말고 그대로 정리합니다.
+- 기도제목이 없는 사람은 결과에 넣지 마세요.
+반드시 save_prayer_requests 도구로 결과를 제출하세요."""
+
+ORGANIZE_TOOL = {
+    "name": "save_prayer_requests",
+    "description": "순원별로 정리한 기도제목을 저장합니다.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "entries": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "순원 이름(명단의 정확한 이름)"},
+                        "prayer": {"type": "string", "description": "'- '로 시작하는 줄들로 된 기도제목"},
+                    },
+                    "required": ["name", "prayer"],
+                },
+            }
+        },
+        "required": ["entries"],
+    },
+}
+
+SUMMARY_SYSTEM = """당신은 교회 대학청년부 다락방장을 돕는 비서입니다.
+여러 순에서 올라온 한 주의 기도제목을 읽고 다락방장이 기도와 돌봄에 쓸 수 있도록 요약합니다.
+
+다음 형식의 일반 텍스트로 답하세요(마크다운 기호 #, ** 는 쓰지 말고 아래 머리말과 '- ' 목록만 사용).
+
+[이번 주 기도 흐름]
+- 여러 사람에게 공통으로 보이는 주제 3~5개 (해당 인원 수와 함께)
+
+[다락방 공동 기도제목]
+- 함께 기도할 제목 3~5개
+
+[돌봄이 필요해 보이는 지체]
+- 이름(순): 이유 한 줄  (건강, 진로·취업, 관계, 신앙의 어려움 등 다락방장이 연락해 보면 좋을 경우만. 없으면 '- 없음')
+
+사실만 바탕으로 쓰고, 없는 내용을 지어내지 마세요."""
+
+
+class AIError(Exception):
+    pass
+
+
+@dataclass
+class OrganizedEntry:
+    name: str
+    prayer: str
+    member_id: int | None = None
+
+
+def _client() -> anthropic.Anthropic:
+    return anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=90, max_retries=1)
+
+
+def _explain(err: anthropic.APIError) -> str:
+    status = getattr(err, "status_code", None)
+    text = str(err).lower()
+    if status == 401:
+        return "Claude API 키가 올바르지 않아요. ANTHROPIC_API_KEY를 확인해 주세요."
+    if "credit" in text or "billing" in text:
+        return "Claude API 크레딧이 부족하거나 만료됐어요. 직접 입력은 계속 쓸 수 있어요."
+    if status == 429:
+        return "요청이 몰려 잠시 막혔어요. 조금 뒤에 다시 눌러 주세요."
+    if status == 404:
+        return f"모델 '{settings.claude_model}'을 찾지 못했어요. CLAUDE_MODEL 값을 확인해 주세요."
+    return "Claude API 호출에 실패했어요. 잠시 후 다시 시도해 주세요."
+
+
+def match_name(name: str, roster: dict[str, int]) -> int | None:
+    name = name.strip()
+    if name in roster:
+        return roster[name]
+    name = re.sub(r"\s*(형|누나|언니|오빠|님|이)$", "", name)
+    if name in roster:
+        return roster[name]
+    candidates = [mid for full, mid in roster.items() if len(name) >= 2 and full.endswith(name)]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def organize_prayers(raw: str, roster: dict[str, int]) -> tuple[list[OrganizedEntry], bool]:
+    """(정리 결과, Claude 사용 여부)를 돌려줍니다."""
+    raw = raw.strip()[:RAW_MAX]
+    if not raw:
+        return [], False
+    if not settings.ai_enabled:
+        return _organize_locally(raw, roster), False
+
+    names = ", ".join(roster) or "(명단 없음)"
+    try:
+        msg = _client().messages.create(
+            model=settings.claude_model,
+            max_tokens=4000,
+            system=ORGANIZE_SYSTEM,
+            tools=[ORGANIZE_TOOL],
+            tool_choice={"type": "tool", "name": "save_prayer_requests"},
+            messages=[{"role": "user", "content": f"순원 명단: {names}\n\n<메모>\n{raw}\n</메모>"}],
+        )
+    except anthropic.APIError as err:
+        raise AIError(_explain(err)) from err
+
+    entries: list[OrganizedEntry] = []
+    for block in msg.content:
+        if block.type == "tool_use":
+            for item in block.input.get("entries", []):
+                name = str(item.get("name", "")).strip()[:20]
+                prayer = str(item.get("prayer", "")).strip()
+                if name and prayer:
+                    entries.append(OrganizedEntry(name, prayer, match_name(name, roster)))
+    if not entries:
+        raise AIError("기도제목을 찾지 못했어요. 이름과 내용을 함께 적어 주세요.")
+    return entries, True
+
+
+def _organize_locally(raw: str, roster: dict[str, int]) -> list[OrganizedEntry]:
+    """'이름: 내용' 줄을 기준으로 나눕니다. 이름 줄 뒤에 오는 줄은 같은 사람의 제목으로 붙입니다."""
+    entries: list[OrganizedEntry] = []
+    current: OrganizedEntry | None = None
+    head = re.compile(r"^\s*[\[(<]?([가-힣A-Za-z]{2,10})[\])>]?\s*[:：\-–]\s*(.*)$")
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        m = head.match(line)
+        mid = match_name(m.group(1), roster) if m else None
+        if m and (mid is not None or not roster or len(m.group(1)) <= 4):
+            current = OrganizedEntry(m.group(1) if mid is None else _name_of(mid, roster), "", mid)
+            entries.append(current)
+            line = m.group(2).strip()
+            if not line:
+                continue
+        elif line in roster or match_name(line, roster) is not None:
+            mid = match_name(line, roster)
+            current = OrganizedEntry(_name_of(mid, roster), "", mid)
+            entries.append(current)
+            continue
+        if current is None:
+            current = OrganizedEntry("이름 미확인", "", None)
+            entries.append(current)
+        for part in re.split(r"\s*(?:\d+[.)]|[•·])\s*", line):
+            part = part.strip(" -")
+            if part:
+                current.prayer += f"- {part}\n"
+    for e in entries:
+        e.prayer = e.prayer.strip()
+    return [e for e in entries if e.prayer]
+
+
+def _name_of(member_id: int | None, roster: dict[str, int]) -> str:
+    return next((n for n, i in roster.items() if i == member_id), "")
+
+
+def summarize_prayers(day_label: str, groups: list[tuple[str, list[tuple[str, str]]]]) -> str:
+    if not settings.ai_enabled:
+        raise AIError("ANTHROPIC_API_KEY가 설정되지 않아 AI 요약을 쓸 수 없어요.")
+    body_parts = []
+    for cell_name, items in groups:
+        for name, content in items:
+            body_parts.append(f"{name}({cell_name}):\n{content.strip()}")
+    if not body_parts:
+        raise AIError("이 날짜에 저장된 기도제목이 아직 없어요.")
+    body = "\n\n".join(body_parts)[:60000]
+    try:
+        msg = _client().messages.create(
+            model=settings.claude_model,
+            max_tokens=2500,
+            system=SUMMARY_SYSTEM,
+            messages=[{"role": "user", "content": f"{day_label} 기도제목입니다.\n\n{body}"}],
+        )
+    except anthropic.APIError as err:
+        raise AIError(_explain(err)) from err
+    text = "".join(b.text for b in msg.content if b.type == "text").strip()
+    if not text:
+        raise AIError("요약 결과가 비어 있어요. 다시 시도해 주세요.")
+    return text

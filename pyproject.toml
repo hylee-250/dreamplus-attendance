@@ -1,10 +1,12 @@
 [project]
-name = "proverbs-track"
+name = "dream-attendance"
 version = "0.1.0"
-description = "잠언 필사 진도 체크 웹앱 (FastAPI)"
+description = "대학청년부 다락방 순별 출석부 · 기도제목 정리 웹앱 (FastAPI)"
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic==2.16.0",
     "fastapi==0.115.12",
+    "itsdangerous==2.2.0",
     "jinja2==3.1.6",
     "psycopg[binary]==3.2.6",
     "python-dotenv==1.1.0",
@@ -12,4 +14,9 @@ dependencies = [
     "sqlalchemy==2.0.40",
     "tzdata==2025.2",
     "uvicorn[standard]==0.34.2",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
 ]

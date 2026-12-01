@@ -1,36 +1,76 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="mx-auto max-w-lg pt-6 sm:pt-12">
+{% set tab = request.query_params.get("tab", "leader") %}
+<div class="mx-auto max-w-lg pt-4 sm:pt-10">
   <div class="text-center">
-    <img src="/static/icon.svg" alt="" class="mx-auto h-16 w-16 rounded-2xl shadow-lg shadow-emerald-900/20">
-    <h1 class="mt-5 text-2xl font-bold tracking-tight sm:text-3xl">{{ app_title }}</h1>
-    <p class="mt-2 text-stone-600 dark:text-stone-400">
-      {{ period.start.month }}월 {{ period.start.day }}일 – {{ period.end.month }}월 {{ period.end.day }}일 · 잠언 31장 · {{ TOTAL_VERSES }}절
-    </p>
-    <blockquote class="mx-auto mt-6 max-w-sm rounded-2xl border border-emerald-200 bg-emerald-50/70 px-5 py-4 text-sm leading-relaxed text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
-      “여호와를 경외하는 것이 지식의 근본이거늘”
-      <span class="mt-1 block text-xs text-emerald-700 dark:text-emerald-400">잠언 1:7</span>
-    </blockquote>
+    <img src="/static/icon.svg" alt="" class="mx-auto h-16 w-16 rounded-2xl shadow-lg shadow-bark-900/20">
+    <p class="mt-5 text-xs font-bold uppercase tracking-[0.25em] text-gold-600">{{ settings.brand }} · {{ settings.group_name }}</p>
+    <h1 class="mt-1 text-3xl font-extrabold tracking-tight">출석부</h1>
+    <p class="mt-2 text-sm text-bark-600">순장은 순원 이름만 누르면 출석 체크 끝.<br>다락방장은 순별 출결과 기도제목을 한눈에 봐요.</p>
   </div>
 
-  {% if request.query_params.get("error") %}
-  <p class="mt-6 rounded-xl bg-red-50 px-4 py-3 text-center text-sm text-red-700 dark:bg-red-950/50 dark:text-red-300">명단에 없는 이름이에요. 아래에서 다시 골라 주세요.</p>
+  {% if error %}
+  <p class="mt-6 rounded-xl bg-red-50 px-4 py-3 text-center text-sm font-medium text-red-700">
+    {% if error == "code" %}입장 코드가 맞지 않아요. 다시 입력해 주세요.{% else %}순을 다시 골라 주세요.{% endif %}
+  </p>
   {% endif %}
 
-  {% if members %}
-  <h2 class="mt-8 text-center text-sm font-semibold text-stone-500">내 이름을 눌러 시작하세요</h2>
-  <form method="post" action="/login" class="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4">
-    {% for m in members %}
-    <button name="name" value="{{ m }}" class="rounded-xl border border-stone-200 bg-white px-2 py-3.5 text-base font-semibold shadow-sm transition active:scale-95 hover:border-emerald-500 hover:bg-emerald-50 dark:border-stone-800 dark:bg-stone-900 dark:hover:border-emerald-600 dark:hover:bg-emerald-950/40">{{ m }}</button>
-    {% endfor %}
-  </form>
-  <p class="mt-6 text-center text-xs text-stone-500">한 번 선택하면 이 기기에서 계속 기억돼요.</p>
-  {% else %}
-  <div class="mt-8 rounded-2xl border border-amber-300 bg-amber-50 p-5 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-    <p class="font-semibold">멤버 명단이 비어 있어요</p>
-    <p class="mt-1">환경 변수 <code class="rounded bg-amber-100 px-1 dark:bg-amber-900">MEMBERS</code>에 이름을 쉼표로 구분해 넣어 주세요.</p>
-    <pre class="mt-3 overflow-x-auto rounded-lg bg-white/70 p-3 text-xs dark:bg-black/30">MEMBERS=홍길동,김철수,이영희</pre>
+  <div class="mt-6 grid grid-cols-2 rounded-2xl bg-cream-200/70 p-1 text-sm font-bold" role="tablist">
+    <button type="button" data-tab="leader" class="login-tab rounded-xl py-2.5 {{ 'bg-white shadow-sm' if tab != 'admin' else 'text-bark-600' }}">순장</button>
+    <button type="button" data-tab="admin" class="login-tab rounded-xl py-2.5 {{ 'bg-white shadow-sm' if tab == 'admin' else 'text-bark-600' }}">다락방장</button>
   </div>
+
+  <form method="post" action="/login" data-panel="leader" class="login-panel mt-5 {{ 'hidden' if tab == 'admin' }}">
+    <input type="hidden" name="role" value="leader">
+    {% if cells %}
+    <h2 class="text-sm font-bold text-bark-700">내 순을 골라 주세요</h2>
+    <div class="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
+      {% for c in cells %}
+      <label class="cell-pick">
+        <input type="radio" name="cell_id" value="{{ c.id }}" class="peer sr-only" required>
+        <span class="block rounded-xl border border-cream-200 bg-white px-2 py-3 text-center text-[15px] font-bold shadow-sm transition peer-checked:border-bark-800 peer-checked:bg-bark-800 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-gold-500">{{ c.name }}</span>
+      </label>
+      {% endfor %}
+    </div>
+    <label class="mt-5 block text-sm font-bold text-bark-700" for="leader-code">순장 입장 코드</label>
+    <input id="leader-code" name="code" type="password" inputmode="numeric" autocomplete="current-password" required class="field mt-2" placeholder="다락방장에게 받은 코드">
+    <button class="btn-primary mt-4 w-full">출석 체크하러 가기</button>
+    <p class="mt-3 text-center text-xs text-bark-500">한 번 들어오면 이 기기에서 계속 기억돼요.</p>
+    {% else %}
+    <div class="rounded-2xl border border-gold-200 bg-gold-100/60 p-5 text-sm text-bark-800">
+      <p class="font-bold">아직 등록된 순이 없어요</p>
+      <p class="mt-1">다락방장 탭으로 들어가 순과 순원 명단을 먼저 등록해 주세요.</p>
+    </div>
+    {% endif %}
+  </form>
+
+  <form method="post" action="/login" data-panel="admin" class="login-panel mt-5 {{ 'hidden' if tab != 'admin' }}">
+    <input type="hidden" name="role" value="admin">
+    <label class="block text-sm font-bold text-bark-700" for="admin-code">다락방장 코드</label>
+    <input id="admin-code" name="code" type="password" autocomplete="current-password" required class="field mt-2" placeholder="다락방장 코드">
+    <button class="btn-primary mt-4 w-full">출석 현황 보기</button>
+  </form>
+
+  {% if not settings.codes_configured and settings.database_url.startswith("sqlite") %}
+  <p class="mt-8 rounded-xl bg-white/70 px-4 py-3 text-center text-xs text-bark-600 ring-1 ring-cream-200">
+    로컬 테스트용 기본 코드 · 순장 <b>{{ settings.effective_leader_code }}</b> · 다락방장 <b>{{ settings.effective_admin_code }}</b><br>
+    배포할 때는 환경 변수 LEADER_CODE, ADMIN_CODE를 꼭 바꿔 주세요.
+  </p>
   {% endif %}
 </div>
+{% endblock %}
+{% block scripts %}
+<script>
+  document.querySelectorAll(".login-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".login-tab").forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle("bg-white", on);
+        b.classList.toggle("shadow-sm", on);
+        b.classList.toggle("text-bark-600", !on);
+      });
+      document.querySelectorAll(".login-panel").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== btn.dataset.tab));
+    });
+  });
+</script>
 {% endblock %}

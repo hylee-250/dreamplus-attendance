@@ -1,0 +1,53 @@
+{# Fixed 932px layout rendered to PNG. Inline styles keep the export identical on every device. #}
+<div id="report-card" style="width:932px;background:#f5f0e6;padding:36px 38px 30px;font-family:'Pretendard Variable',Pretendard,system-ui,sans-serif;color:#33281a;">
+  <p style="font-size:13px;font-weight:700;letter-spacing:0.22em;color:#a8834a;">{{ settings.brand }} · {{ settings.group_name }}</p>
+  <p style="margin-top:8px;font-size:28px;font-weight:800;letter-spacing:-0.02em;">{{ report.day.year }} 출석부</p>
+  <p style="margin-top:6px;font-size:13px;color:#7a6a55;">{{ report.day | day }} 순별 출결</p>
+
+  <div style="margin-top:22px;display:grid;grid-template-columns:repeat(3,1fr);gap:12px;">
+    {% for big, small in [
+      (report.present ~ "명", "총 출석"),
+      (report.reported ~ "개 순", "출결 보고"),
+      (report.present ~ "/" ~ report.total, "전체 출석률 (" ~ report.percent ~ "%)"),
+    ] %}
+    <div style="background:#fff;border-radius:14px;padding:18px 18px 16px;">
+      <p style="font-size:22px;font-weight:800;letter-spacing:-0.02em;">{{ big }}</p>
+      <p style="margin-top:4px;font-size:11px;color:#7a6a55;">{{ small }}</p>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div style="margin-top:18px;border-radius:14px;overflow:hidden;background:#fff;">
+    <div style="display:grid;grid-template-columns:90px 105px 382px 1fr;background:#4a3b28;color:#f5f0e6;font-size:12px;font-weight:600;">
+      <div style="padding:12px 12px;">순</div><div style="padding:12px 0;">출석</div><div style="padding:12px 0;">출석자</div><div style="padding:12px 0;">결석자</div>
+    </div>
+    {% for r in report.rows %}
+    <div style="display:grid;grid-template-columns:90px 105px 382px 1fr;align-items:center;background:{{ '#fbf8f2' if loop.index is even else '#ffffff' }};border-top:{{ '0' if loop.first else '1px solid #efe8da' }};">
+      <div style="padding:16px 12px;font-size:13px;font-weight:700;">{{ r.cell.name }}</div>
+      <div style="padding:12px 0;">
+        {% if r.reported_at or r.count %}
+        <p style="font-size:14px;font-weight:800;">{{ r.count }}/{{ r.total }}</p>
+        <div style="margin-top:5px;width:86px;height:4px;border-radius:4px;background:#ece3d2;overflow:hidden;"><div style="height:100%;width:{{ r.percent }}%;background:#c9973a;border-radius:4px;"></div></div>
+        <p style="margin-top:4px;font-size:10px;color:#8a7a65;">{{ r.percent }}%</p>
+        {% else %}
+        <p style="font-size:12px;font-weight:700;color:#b0a48f;">미보고</p>
+        {% endif %}
+      </div>
+      <div style="padding:12px 12px 12px 0;display:flex;flex-wrap:wrap;gap:5px;">
+        {% for p in r.present %}<span style="display:inline-flex;align-items:center;background:#f3e2c0;color:#4a3b28;border-radius:999px;padding:0 9px;height:23px;line-height:1;font-size:11.5px;font-weight:600;white-space:nowrap;">{{ p.label }}</span>{% endfor %}
+      </div>
+      <div style="padding:12px 12px 12px 0;display:flex;flex-wrap:wrap;gap:5px;">
+        {% for p in r.absent %}<span style="display:inline-flex;align-items:center;background:#ececea;color:#6f6a62;border-radius:999px;padding:0 9px;height:23px;line-height:1;font-size:11.5px;font-weight:500;white-space:nowrap;">{{ p.label }}</span>{% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  {% set foot = report.footnotes %}
+  {% if foot or report.footer_note %}
+  <div style="margin-top:16px;font-size:10.5px;line-height:1.75;color:#8a7a65;">
+    {% for line in report.footer_note.splitlines() if line.strip() %}<p>※ {{ line }}</p>{% endfor %}
+    {% if foot %}<p>※ {{ foot | join(" · ") }}</p>{% endif %}
+  </div>
+  {% endif %}
+</div>

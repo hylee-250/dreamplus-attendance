@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}{{ cell.name }} 기도제목{% endblock %}
+{% block content %}
+{% set extra = {"cell": cell.id} if role == "admin" else {} %}
+<div class="flex flex-wrap items-end justify-between gap-3">
+  <div>
+    <p class="text-xs font-bold tracking-widest text-gold-600">기도제목</p>
+    {% if role == "admin" %}
+    <form method="get" action="/prayer" class="mt-1">
+      <input type="hidden" name="day" value="{{ day.isoformat() }}">
+      <select name="cell" onchange="this.form.submit()" class="rounded-xl border-0 bg-transparent p-0 pr-8 text-2xl font-extrabold tracking-tight focus:ring-0">
+        {% for c in cells %}<option value="{{ c.id }}" {{ 'selected' if c.id == cell.id }}>{{ c.name }}</option>{% endfor %}
+      </select>
+    </form>
+    {% else %}
+    <h1 class="mt-1 text-2xl font-extrabold tracking-tight">{{ cell.name }}</h1>
+    {% endif %}
+  </div>
+  {% with path="/prayer" %}{% include "partials/day_nav.html" %}{% endwith %}
+</div>
+
+{% if saved %}
+<div class="mt-4 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800 ring-1 ring-emerald-200">기도제목을 저장했어요. 다락방장 화면에도 바로 모였어요.</div>
+{% endif %}
+
+<div class="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+  <section class="card p-4 sm:p-5 lg:sticky lg:top-20 lg:self-start">
+    <div class="flex items-center gap-2">
+      <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-bark-800 text-white">
+        <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z"/></svg>
+      </span>
+      <h2 class="font-bold">메모 붙여넣고 한 번에 정리</h2>
+    </div>
+    <p class="mt-2 text-sm text-bark-600">순모임 때 적은 메모나 카톡 내용을 그대로 붙여넣으세요. 순원별로 나눠서 오른쪽 칸에 채워 드려요. 저장하기 전에 확인하고 고칠 수 있어요.</p>
+    <textarea id="raw" rows="9" maxlength="{{ raw_max }}" class="field mt-3 font-[inherit] leading-relaxed" placeholder="예)
+성혜 - 졸업 논문 잘 마무리하도록, 부모님 건강
+지혁: 이번 주 면접! 떨지 않고 준비한 만큼 보여주기
+해성이는 요즘 너무 바빠서 말씀 읽을 시간 확보"></textarea>
+    <div class="mt-3 flex flex-wrap items-center gap-3">
+      <button type="button" id="organize" class="btn-primary">
+        <span class="when-idle">{{ "Claude로 정리하기" if settings.ai_enabled else "순원별로 나누기" }}</span>
+        <span class="when-busy hidden">정리하는 중…</span>
+      </button>
+      <span class="text-xs text-bark-500">
+        {% if settings.ai_enabled %}Claude가 이름을 맞추고 문장을 다듬어요{% else %}간단 모드 · "이름: 내용" 형식으로 나눠요 (AI 키 미설정){% endif %}
+      </span>
+    </div>
+    <p id="organize-error" class="mt-3 hidden rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700"></p>
+    <div id="unmatched" class="mt-4 hidden">
+      <h3 class="text-sm font-bold text-bark-700">명단에서 찾지 못한 이름</h3>
+      <p class="text-xs text-bark-500">누구의 기도제목인지 골라서 넣어 주세요. 새 친구라면 출석 체크 화면에서 먼저 추가해 주세요.</p>
+      <ul id="unmatched-list" class="mt-2 space-y-2"></ul>
+    </div>
+  </section>
+
+  <form method="post" action="/prayer/save" class="card p-4 sm:p-5" id="prayer-form">
+    <input type="hidden" name="day" value="{{ day.isoformat() }}">
+    {% if role == "admin" %}<input type="hidden" name="cell" value="{{ cell.id }}">{% endif %}
+    <div class="flex items-center justify-between">
+      <h2 class="font-bold">순원별 기도제목 <span class="text-sm font-medium text-bark-500">{{ prayers|length }}/{{ members|length }}명 입력</span></h2>
+      <button type="button" class="btn-ghost" data-copy="share-text">텍스트 복사</button>
+    </div>
+    {% if members %}
+    <div class="mt-3 space-y-3">
+      {% for m in members %}
+      <label class="block">
+        <span class="flex items-center gap-2 text-sm font-bold">
+          {{ m.name }}{% if m.is_newcomer %}<span class="newcomer-tag">새가족</span>{% endif %}
+          <span class="filled-badge hidden rounded-full bg-gold-100 px-2 py-0.5 text-[11px] font-semibold text-gold-600">정리됨</span>
+        </span>
+        <textarea name="prayer_{{ m.id }}" data-member="{{ m.id }}" rows="2" maxlength="{{ prayer_max }}" class="field autogrow mt-1.5 text-[15px] leading-relaxed" placeholder="- 기도제목">{{ prayers[m.id].content if m.id in prayers else "" }}</textarea>
+      </label>
+      {% endfor %}
+    </div>
+    <div class="sticky bottom-20 mt-4 md:bottom-4">
+      <button class="btn-primary w-full shadow-lg">기도제목 저장하기</button>
+    </div>
+    {% else %}
+    <p class="mt-4 rounded-xl bg-cream-50 px-4 py-6 text-center text-sm text-bark-600">아직 순원이 없어요.</p>
+    {% endif %}
+    <textarea id="share-text" class="hidden" readonly>{{ share_text }}</textarea>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  const members = {{ members | map(attribute="name") | list | tojson }};
+  const memberIds = {{ members | map(attribute="id") | list | tojson }};
+  const cellParam = {{ (cell.id if role == "admin" else none) | tojson }};
+  const btn = document.getElementById("organize");
+  const errBox = document.getElementById("organize-error");
+
+  function fill(memberId, text, append) {
+    const ta = document.querySelector(`textarea[data-member="${memberId}"]`);
+    if (!ta) return;
+    const current = ta.value.trim();
+    ta.value = append && current ? `${current}\n${text}` : text;
+    autoGrow(ta);
+    ta.closest("label").querySelector(".filled-badge").classList.remove("hidden");
+  }
+
+  btn.addEventListener("click", async () => {
+    const raw = document.getElementById("raw").value.trim();
+    errBox.classList.add("hidden");
+    if (!raw) { errBox.textContent = "정리할 메모를 먼저 붙여넣어 주세요."; errBox.classList.remove("hidden"); return; }
+    btn.disabled = true;
+    btn.querySelector(".when-idle").classList.add("hidden");
+    btn.querySelector(".when-busy").classList.remove("hidden");
+    try {
+      const body = new FormData();
+      body.append("raw", raw);
+      if (cellParam) body.append("cell", cellParam);
+      const res = await fetch("/prayer/organize", { method: "POST", body });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "정리하지 못했어요. 잠시 후 다시 시도해 주세요.");
+      const unmatched = [];
+      let filled = 0;
+      for (const e of data.entries) {
+        if (e.member_id) { fill(e.member_id, e.prayer, false); filled++; }
+        else unmatched.push(e);
+      }
+      renderUnmatched(unmatched);
+      showToast(filled ? `${filled}명의 기도제목을 채웠어요. 확인 후 저장해 주세요.` : "명단과 맞는 이름을 찾지 못했어요.");
+    } catch (e) {
+      errBox.textContent = e.message;
+      errBox.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.querySelector(".when-idle").classList.remove("hidden");
+      btn.querySelector(".when-busy").classList.add("hidden");
+    }
+  });
+
+  function renderUnmatched(items) {
+    const box = document.getElementById("unmatched");
+    const list = document.getElementById("unmatched-list");
+    list.innerHTML = "";
+    box.classList.toggle("hidden", items.length === 0);
+    for (const e of items) {
+      const li = document.createElement("li");
+      li.className = "rounded-xl bg-cream-50 p-3 ring-1 ring-cream-200";
+      const title = document.createElement("p");
+      title.className = "text-sm font-bold";
+      title.textContent = e.name;
+      const body = document.createElement("p");
+      body.className = "mt-1 whitespace-pre-line text-sm text-bark-700";
+      body.textContent = e.prayer;
+      const row = document.createElement("div");
+      row.className = "mt-2 flex gap-2";
+      const sel = document.createElement("select");
+      sel.className = "field py-1.5 text-sm";
+      members.forEach((n, i) => sel.add(new Option(n, memberIds[i])));
+      const put = document.createElement("button");
+      put.type = "button";
+      put.className = "btn-dark shrink-0 py-1.5 text-sm";
+      put.textContent = "넣기";
+      put.onclick = () => { fill(sel.value, e.prayer, true); li.remove(); if (!list.children.length) box.classList.add("hidden"); };
+      row.append(sel, put);
+      li.append(title, body, row);
+      list.append(li);
+    }
+  }
+</script>
+{% endblock %}

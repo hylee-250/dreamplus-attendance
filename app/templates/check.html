@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}{{ cell.name }} 출석 체크{% endblock %}
+{% block content %}
+{% set extra = {"cell": cell.id} if role == "admin" else {} %}
+<div class="flex flex-wrap items-end justify-between gap-3">
+  <div>
+    <p class="text-xs font-bold tracking-widest text-gold-600">출석 체크</p>
+    {% if role == "admin" %}
+    <form method="get" action="/check" class="mt-1">
+      <input type="hidden" name="day" value="{{ day.isoformat() }}">
+      <select name="cell" onchange="this.form.submit()" class="rounded-xl border-0 bg-transparent p-0 pr-8 text-2xl font-extrabold tracking-tight focus:ring-0">
+        {% for c in cells %}<option value="{{ c.id }}" {{ 'selected' if c.id == cell.id }}>{{ c.name }}</option>{% endfor %}
+      </select>
+    </form>
+    {% else %}
+    <h1 class="mt-1 text-2xl font-extrabold tracking-tight">{{ cell.name }}</h1>
+    {% endif %}
+  </div>
+  {% with path="/check" %}{% include "partials/day_nav.html" %}{% endwith %}
+</div>
+
+{% if request.query_params.get("reported") %}
+<div class="mt-4 flex items-center gap-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800 ring-1 ring-emerald-200">
+  <svg class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+  다락방장에게 출결 보고를 보냈어요. 고칠 게 있으면 이름을 다시 누르면 바로 반영돼요.
+</div>
+{% endif %}
+{% if is_future %}
+<p class="mt-4 rounded-2xl bg-gold-100/70 px-4 py-3 text-sm text-bark-800">아직 오지 않은 날짜예요. 날짜를 확인해 주세요.</p>
+{% endif %}
+
+<div class="mt-4 grid gap-4 lg:grid-cols-[1fr_320px]">
+  {% include "partials/check_panel.html" %}
+
+  <aside class="space-y-4">
+    <section class="card p-4 sm:p-5">
+      <h2 class="font-bold">새로 온 친구</h2>
+      <p class="mt-1 text-xs text-bark-500">이름을 넣으면 새가족으로 명단에 추가되고 출석 처리돼요. 여러 명은 쉼표로 구분해요.</p>
+      <form method="post" action="/check/newcomer" class="mt-3 flex gap-2">
+        <input type="hidden" name="day" value="{{ day.isoformat() }}">
+        {% if role == "admin" %}<input type="hidden" name="cell" value="{{ cell.id }}">{% endif %}
+        <input name="names" maxlength="120" required class="field" placeholder="예) 이상규">
+        <button class="btn-dark shrink-0">추가</button>
+      </form>
+    </section>
+
+    <section class="card p-4 sm:p-5">
+      <h2 class="font-bold">출결 보고</h2>
+      {% if row.reported_at %}
+      <p class="mt-2 flex items-center gap-2 text-sm font-semibold text-emerald-700">
+        <span class="h-2 w-2 rounded-full bg-emerald-500"></span>보고 완료 · {{ row.reported_at | time }}
+      </p>
+      <p class="mt-1 text-xs text-bark-500">보고 뒤에 고친 내용도 다락방장 화면에 바로 보여요.</p>
+      <form method="post" action="/check/report" class="mt-3 flex gap-2">
+        <input type="hidden" name="day" value="{{ day.isoformat() }}">
+        {% if role == "admin" %}<input type="hidden" name="cell" value="{{ cell.id }}">{% endif %}
+        <button class="btn-ghost flex-1">다시 보고</button>
+        <button name="cancel" value="1" class="btn-ghost flex-1 text-red-600">보고 취소</button>
+      </form>
+      {% else %}
+      <p class="mt-1 text-xs text-bark-500">체크를 마쳤으면 눌러 주세요. 다락방장 화면에 '보고 완료'로 표시돼요.</p>
+      <form method="post" action="/check/report" class="mt-3">
+        <input type="hidden" name="day" value="{{ day.isoformat() }}">
+        {% if role == "admin" %}<input type="hidden" name="cell" value="{{ cell.id }}">{% endif %}
+        <button class="btn-primary w-full">출결 보고하기</button>
+      </form>
+      {% endif %}
+    </section>
+
+    <a href="/prayer?day={{ day.isoformat() }}{% if role == 'admin' %}&cell={{ cell.id }}{% endif %}" class="card flex items-center gap-3 p-4 hover:bg-cream-50 sm:p-5">
+      <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-gold-100 text-gold-600">
+        <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 21s-7-4.35-7-10a4 4 0 017-2.65A4 4 0 0119 11c0 5.65-7 10-7 10z"/></svg>
+      </span>
+      <span class="flex-1">
+        <span class="block font-bold">기도제목 입력하기</span>
+        <span class="block text-xs text-bark-500">메모를 붙여넣으면 순원별로 정리돼요</span>
+      </span>
+      <svg class="h-5 w-5 text-bark-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+    </a>
+    {% if role == "leader" %}
+    <p class="px-1 text-center text-xs text-bark-500">다른 순을 체크하려면 <a href="/logout" class="font-semibold underline">나가기</a> 후 다시 골라 주세요.</p>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

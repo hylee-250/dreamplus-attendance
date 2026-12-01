@@ -1,35 +1,49 @@
-import csv
-import io
+import hmac
 import json
+import time
+from collections import deque
 from contextlib import asynccontextmanager
+from datetime import date, timedelta
 from pathlib import Path
-from urllib.parse import quote, unquote
+from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.middleware.sessions import SessionMiddleware
 
+from . import ai
 from .config import settings
 from .db import get_session, init_db
-from .models import Activity, ChapterNote, ChapterProgress
-from .proverbs import CHAPTER_THEMES, TOTAL_CHAPTERS, TOTAL_VERSES, VERSE_COUNTS
+from .models import Attendance, AttendanceNote, Cell, CellReport, DayInfo, Member, PrayerRequest, utcnow
 from .services import (
-    calendar_months,
-    current_period,
-    load_all_stats,
-    load_member_stats,
-    now_kst,
-    team_summary,
+    NAME_MAX,
+    active_cells,
+    add_members,
+    build_report,
+    cell_display_name,
+    cell_members,
+    default_day,
+    fmt_day,
+    import_roster,
+    parse_day,
+    prayer_groups,
+    prayers_as_text,
+    prayers_for_day,
+    split_names,
     to_kst,
+    today_kst,
+    weekly_trend,
 )
 
 BASE_DIR = Path(__file__).parent
-COOKIE = "member"
-NOTE_MAX = 500
+NOTE_MAX = 200
+PRAYER_MAX = 2000
+FOOTER_MAX = 600
 
 
 @asynccontextmanager
@@ -38,118 +52,122 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title=settings.app_title, lifespan=lifespan)
+app = FastAPI(title=f"{settings.group_name} 출석부", lifespan=lifespan, docs_url=None, redoc_url=None)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=settings.secret_key,
+    session_cookie="dp_session",
+    max_age=60 * 60 * 24 * 120,
+    same_site="lax",
+    https_only=False,
+)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 
-WEEKDAYS = "월화수목금토일"
 
-
-def fmt_dt(dt, style: str = "full") -> str:
+def fmt_time(dt) -> str:
     if dt is None:
         return ""
     dt = to_kst(dt)
-    if style == "date":
-        return f"{dt.month}/{dt.day}"
-    if style == "relative":
-        delta = now_kst() - dt
-        secs = int(delta.total_seconds())
-        if secs < 60:
-            return "방금 전"
-        if secs < 3600:
-            return f"{secs // 60}분 전"
-        if secs < 86400:
-            return f"{secs // 3600}시간 전"
-        if delta.days < 7:
-            return f"{delta.days}일 전"
-        return f"{dt.month}/{dt.day}"
-    return f"{dt.month}월 {dt.day}일({WEEKDAYS[dt.weekday()]}) {dt:%H:%M}"
+    return f"{dt.month}/{dt.day} {dt:%H:%M}"
 
 
-templates.env.filters["kst"] = fmt_dt
-templates.env.globals.update(
-    app_title=settings.app_title,
-    TOTAL_CHAPTERS=TOTAL_CHAPTERS,
-    TOTAL_VERSES=TOTAL_VERSES,
-    VERSE_COUNTS=VERSE_COUNTS,
-    THEMES=CHAPTER_THEMES,
-)
+templates.env.filters["day"] = fmt_day
+templates.env.filters["time"] = fmt_time
+templates.env.globals.update(settings=settings)
 
 
-def current_member(request: Request) -> str | None:
-    raw = request.cookies.get(COOKIE)
-    if not raw:
-        return None
-    name = unquote(raw)
-    return name if name in settings.members else None
+class _AIBudget:
+    """프로세스 단위로 AI 호출 횟수를 제한해 크레딧이 한꺼번에 새지 않도록 합니다."""
+
+    def __init__(self, per_hour: int):
+        self.per_hour = per_hour
+        self.calls: deque[float] = deque()
+
+    def take(self) -> bool:
+        now = time.monotonic()
+        while self.calls and now - self.calls[0] > 3600:
+            self.calls.popleft()
+        if len(self.calls) >= self.per_hour:
+            return False
+        self.calls.append(now)
+        return True
 
 
-def require_member(request: Request) -> str:
-    member = current_member(request)
-    if member is None:
+ai_budget = _AIBudget(per_hour=120)
+
+
+# ---------- auth ----------
+
+
+def current_role(request: Request) -> str | None:
+    return request.session.get("role")
+
+
+def require_login(request: Request) -> str:
+    role = current_role(request)
+    if role not in ("leader", "admin"):
         raise HTTPException(status_code=303, headers={"Location": "/login"})
+    return role
+
+
+def require_admin(request: Request) -> str:
+    role = require_login(request)
+    if role != "admin":
+        raise HTTPException(status_code=303, headers={"Location": "/login?tab=admin"})
+    return role
+
+
+def resolve_cell(request: Request, session: Session, cell_id: int | None) -> Cell:
+    role = require_login(request)
+    if role == "leader":
+        cell_id = request.session.get("cell_id")
+    cell = session.get(Cell, cell_id) if cell_id else None
+    if cell is None or not cell.active:
+        if role == "leader":
+            request.session.clear()
+            raise HTTPException(status_code=303, headers={"Location": "/login?error=cell"})
+        cells = active_cells(session)
+        if not cells:
+            raise HTTPException(status_code=303, headers={"Location": "/admin/roster"})
+        cell = cells[0]
+    return cell
+
+
+def check_member(session: Session, cell: Cell, member_id: int) -> Member:
+    member = session.get(Member, member_id)
+    if member is None or member.cell_id != cell.id:
+        raise HTTPException(status_code=404, detail="이 순의 순원이 아니에요.")
     return member
 
 
 def render(request: Request, name: str, **ctx) -> HTMLResponse:
-    ctx.setdefault("me", current_member(request))
-    ctx.setdefault("period", current_period())
+    ctx.setdefault("role", current_role(request))
+    ctx.setdefault("nav", "")
     return templates.TemplateResponse(request, name, ctx)
 
 
-def log(session: Session, member: str, chapter: int, action: str) -> None:
-    session.add(Activity(member=member, chapter=chapter, action=action))
-
-
-def valid_chapter(chapter: int) -> int:
-    if not 1 <= chapter <= TOTAL_CHAPTERS:
-        raise HTTPException(status_code=404, detail="잠언은 1장부터 31장까지 있어요.")
-    return chapter
-
-
-def toggle_chapter(session: Session, member: str, chapter: int) -> bool:
-    row = session.scalar(
-        select(ChapterProgress).where(
-            ChapterProgress.member == member, ChapterProgress.chapter == chapter
-        )
-    )
-    if row:
-        session.delete(row)
-        last_complete = session.scalar(
-            select(Activity)
-            .where(Activity.member == member, Activity.chapter == chapter, Activity.action == "complete")
-            .order_by(Activity.created_at.desc())
-            .limit(1)
-        )
-        if last_complete:
-            session.delete(last_complete)
-        done = False
-    else:
-        session.add(ChapterProgress(member=member, chapter=chapter))
-        log(session, member, chapter, "complete")
-        done = True
-    try:
-        session.commit()
-    except IntegrityError:
-        # A concurrent double tap already inserted this chapter.
-        session.rollback()
-        done = True
-    return done
-
-
-def dashboard_context(session: Session, member: str) -> dict:
-    period = current_period()
-    stats = load_member_stats(session, member)
-    current_streak, best_streak = stats.streaks(period.today)
+def day_nav(day: date) -> dict:
     return {
-        "stats": stats,
-        "period": period,
-        "pace": stats.pace(period),
-        "current_streak": current_streak,
-        "best_streak": best_streak,
-        "badges": stats.badges(period.today),
-        "months": calendar_months(period, stats.daily_counts()),
+        "day": day,
+        "prev_day": day - timedelta(days=7),
+        "next_day": day + timedelta(days=7),
+        "is_default": day == default_day(),
+        "is_future": day > today_kst(),
     }
+
+
+def back(path: str, **params) -> RedirectResponse:
+    query = urlencode({k: v for k, v in params.items() if v not in (None, "")})
+    return RedirectResponse(f"{path}?{query}" if query else path, status_code=303)
+
+
+def toast(resp: Response, message: str) -> Response:
+    resp.headers["HX-Trigger"] = json.dumps({"toast": {"message": message}})
+    return resp
+
+
+# ---------- basic ----------
 
 
 @app.get("/healthz")
@@ -157,228 +175,526 @@ def healthz():
     return {"ok": True}
 
 
+@app.get("/sw.js")
+def service_worker():
+    return Response((BASE_DIR / "static" / "sw.js").read_text(), media_type="application/javascript")
+
+
+@app.get("/")
+def index(request: Request):
+    role = current_role(request)
+    if role == "admin":
+        return RedirectResponse("/admin", status_code=303)
+    if role == "leader":
+        return RedirectResponse("/check", status_code=303)
+    return RedirectResponse("/login", status_code=303)
+
+
 @app.get("/login", response_class=HTMLResponse)
-def login_page(request: Request):
-    return render(request, "login.html", members=settings.members)
+def login_page(request: Request, session: Session = Depends(get_session)):
+    return render(request, "login.html", cells=active_cells(session), error=request.query_params.get("error"))
 
 
 @app.post("/login")
-def login(name: str = Form(...)):
-    if name not in settings.members:
-        return RedirectResponse("/login?error=1", status_code=303)
-    resp = RedirectResponse("/", status_code=303)
-    resp.set_cookie(COOKIE, quote(name), max_age=60 * 60 * 24 * 120, httponly=True, samesite="lax")
-    return resp
+def login(
+    request: Request,
+    role: str = Form(...),
+    code: str = Form(""),
+    cell_id: int | None = Form(None),
+    session: Session = Depends(get_session),
+):
+    code = code.strip()
+    if role == "admin":
+        if not hmac.compare_digest(code, settings.effective_admin_code):
+            return back("/login", error="code", tab="admin")
+        request.session.clear()
+        request.session["role"] = "admin"
+        return RedirectResponse("/admin", status_code=303)
+
+    accepted = hmac.compare_digest(code, settings.effective_leader_code) or hmac.compare_digest(
+        code, settings.effective_admin_code
+    )
+    if not accepted:
+        return back("/login", error="code")
+    cell = session.get(Cell, cell_id) if cell_id else None
+    if cell is None or not cell.active:
+        return back("/login", error="cell")
+    request.session.clear()
+    request.session.update(role="leader", cell_id=cell.id)
+    return RedirectResponse("/check", status_code=303)
 
 
 @app.get("/logout")
-def logout():
-    resp = RedirectResponse("/login", status_code=303)
-    resp.delete_cookie(COOKIE)
-    return resp
+def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse("/login", status_code=303)
 
 
-@app.get("/", response_class=HTMLResponse)
-def home(request: Request, member: str = Depends(require_member), session: Session = Depends(get_session)):
-    return render(request, "home.html", nav="home", **dashboard_context(session, member))
+# ---------- 순장: 출석 체크 ----------
 
 
-@app.post("/chapters/{chapter}/toggle", response_class=HTMLResponse)
-def toggle(
+def check_context(session: Session, cell: Cell, day: date) -> dict:
+    report = build_report(session, day, cell.id)
+    row = report.rows[0]
+    present_ids = {p.id for p in row.present}
+    members = cell_members(session, cell.id)
+    extra = [p for p in row.present if p.id not in {m.id for m in members}]
+    notes = {p.id: p.note for p in row.present + row.absent if p.note}
+    return {
+        "cell": cell,
+        "row": row,
+        "members": members,
+        "extra_present": extra,
+        "present_ids": present_ids,
+        "notes": notes,
+        **day_nav(day),
+    }
+
+
+@app.get("/check", response_class=HTMLResponse)
+def check_page(
     request: Request,
-    chapter: int,
-    member: str = Depends(require_member),
+    day: str | None = None,
+    cell: int | None = None,
     session: Session = Depends(get_session),
 ):
-    valid_chapter(chapter)
-    done = toggle_chapter(session, member, chapter)
-    ctx = dashboard_context(session, member)
-    resp = render(request, "partials/dashboard.html", **ctx)
-    stats = ctx["stats"]
-    if done:
-        msg = "잠언 31장 완주를 축하해요!" if stats.is_finished else f"{chapter}장 완료! ({stats.count}/{TOTAL_CHAPTERS})"
+    the_cell = resolve_cell(request, session, cell)
+    ctx = check_context(session, the_cell, parse_day(day))
+    return render(request, "check.html", nav="check", cells=active_cells(session), **ctx)
+
+
+@app.post("/check/toggle", response_class=HTMLResponse)
+def check_toggle(
+    request: Request,
+    member_id: int = Form(...),
+    day: str = Form(...),
+    cell: int | None = Form(None),
+    session: Session = Depends(get_session),
+):
+    the_cell = resolve_cell(request, session, cell)
+    member = check_member(session, the_cell, member_id)
+    the_day = parse_day(day)
+    row = session.scalar(select(Attendance).where(Attendance.member_id == member.id, Attendance.day == the_day))
+    if row:
+        session.delete(row)
+        message = f"{member.name} 출석 취소"
     else:
-        msg = f"{chapter}장 체크를 취소했어요"
-    # ensure_ascii keeps the header latin-1 safe; htmx parses the \u escapes back to Korean.
-    resp.headers["HX-Trigger"] = json.dumps(
-        {"toast": {"message": msg, "celebrate": done and stats.is_finished}}
-    )
-    return resp
-
-
-@app.get("/team", response_class=HTMLResponse)
-def team(
-    request: Request,
-    sort: str = "progress",
-    member: str = Depends(require_member),
-    session: Session = Depends(get_session),
-):
-    period = current_period()
-    stats = load_all_stats(session, settings.members)
-    rows = list(stats.values())
-    if sort == "name":
-        rows.sort(key=lambda s: s.member)
-    elif sort == "recent":
-        rows.sort(key=lambda s: (s.last_completed_at is None, -(s.last_completed_at.timestamp() if s.last_completed_at else 0)))
-    else:
-        sort = "progress"
-        rows.sort(key=lambda s: (-s.verses_done, s.last_completed_at or now_kst()))
-    activities = session.scalars(
-        select(Activity)
-        .where(Activity.action.in_(("complete", "note")), Activity.member.in_(settings.members))
-        .order_by(Activity.created_at.desc())
-        .limit(30)
-    ).all()
-    return render(
-        request,
-        "team.html",
-        nav="team",
-        rows=rows,
-        sort=sort,
-        summary=team_summary(stats, period),
-        activities=activities,
-    )
-
-
-@app.get("/members/{name}", response_class=HTMLResponse)
-def member_detail(
-    request: Request,
-    name: str,
-    member: str = Depends(require_member),
-    session: Session = Depends(get_session),
-):
-    if name not in settings.members:
-        raise HTTPException(status_code=404, detail="등록되지 않은 멤버예요.")
-    if name == member:
-        return RedirectResponse("/", status_code=303)
-    return render(request, "member.html", nav="team", **dashboard_context(session, name))
-
-
-@app.get("/notes", response_class=HTMLResponse)
-def notes(
-    request: Request,
-    chapter: int | None = None,
-    mine: bool = False,
-    member: str = Depends(require_member),
-    session: Session = Depends(get_session),
-):
-    q = select(ChapterNote).where(ChapterNote.member.in_(settings.members))
-    if chapter:
-        valid_chapter(chapter)
-        q = q.where(ChapterNote.chapter == chapter)
-    if mine:
-        q = q.where(ChapterNote.member == member)
-    items = session.scalars(q.order_by(ChapterNote.created_at.desc()).limit(200)).all()
-    stats = load_member_stats(session, member)
-    return render(
-        request,
-        "notes.html",
-        nav="notes",
-        items=items,
-        chapter=chapter,
-        mine=mine,
-        default_chapter=chapter or stats.next_chapter or TOTAL_CHAPTERS,
-        note_max=NOTE_MAX,
-    )
-
-
-@app.post("/notes")
-def create_note(
-    chapter: int = Form(...),
-    content: str = Form(...),
-    member: str = Depends(require_member),
-    session: Session = Depends(get_session),
-):
-    valid_chapter(chapter)
-    content = content.strip()[:NOTE_MAX]
-    if content:
-        session.add(ChapterNote(member=member, chapter=chapter, content=content))
-        log(session, member, chapter, "note")
+        session.add(Attendance(member_id=member.id, cell_id=the_cell.id, day=the_day))
+        message = f"{member.name} 출석"
+    try:
         session.commit()
-    return RedirectResponse(f"/notes?chapter={chapter}", status_code=303)
+    except IntegrityError:
+        session.rollback()
+    resp = render(request, "partials/toggle_response.html", m=member, **check_context(session, the_cell, the_day))
+    return toast(resp, message)
 
 
-@app.post("/notes/{note_id}/delete")
-def delete_note(
-    note_id: int,
-    member: str = Depends(require_member),
+@app.post("/check/all", response_class=HTMLResponse)
+def check_all(
+    request: Request,
+    day: str = Form(...),
+    action: str = Form(...),
+    cell: int | None = Form(None),
     session: Session = Depends(get_session),
 ):
-    note = session.get(ChapterNote, note_id)
-    if note and note.member == member:
-        session.delete(note)
-        feed_item = session.scalar(
-            select(Activity)
-            .where(Activity.member == member, Activity.chapter == note.chapter, Activity.action == "note")
-            .order_by(Activity.created_at.desc())
-            .limit(1)
+    the_cell = resolve_cell(request, session, cell)
+    the_day = parse_day(day)
+    if action == "clear":
+        session.execute(delete(Attendance).where(Attendance.cell_id == the_cell.id, Attendance.day == the_day))
+        message = "출석 체크를 모두 지웠어요"
+    else:
+        present = set(
+            session.scalars(
+                select(Attendance.member_id).where(Attendance.cell_id == the_cell.id, Attendance.day == the_day)
+            )
         )
-        if feed_item:
-            session.delete(feed_item)
+        for m in cell_members(session, the_cell.id):
+            if m.id not in present:
+                session.add(Attendance(member_id=m.id, cell_id=the_cell.id, day=the_day))
+        message = "모두 출석으로 표시했어요"
+    session.commit()
+    resp = render(request, "partials/check_panel.html", **check_context(session, the_cell, the_day))
+    return toast(resp, message)
+
+
+@app.post("/check/note", response_class=HTMLResponse)
+def check_note(
+    request: Request,
+    member_id: int = Form(...),
+    day: str = Form(...),
+    note: str = Form(""),
+    cell: int | None = Form(None),
+    session: Session = Depends(get_session),
+):
+    the_cell = resolve_cell(request, session, cell)
+    member = check_member(session, the_cell, member_id)
+    the_day = parse_day(day)
+    note = " ".join(note.split())[:NOTE_MAX]
+    row = session.scalar(
+        select(AttendanceNote).where(AttendanceNote.member_id == member.id, AttendanceNote.day == the_day)
+    )
+    if note:
+        if row:
+            row.note = note
+        else:
+            session.add(AttendanceNote(member_id=member.id, day=the_day, note=note))
+    elif row:
+        session.delete(row)
+    session.commit()
+    resp = render(request, "partials/check_panel.html", **check_context(session, the_cell, the_day))
+    return toast(resp, f"{member.name} 메모를 저장했어요" if note else f"{member.name} 메모를 지웠어요")
+
+
+@app.post("/check/newcomer")
+def check_newcomer(
+    request: Request,
+    day: str = Form(...),
+    names: str = Form(""),
+    cell: int | None = Form(None),
+    session: Session = Depends(get_session),
+):
+    the_cell = resolve_cell(request, session, cell)
+    the_day = parse_day(day)
+    new_names = split_names(names)[:10]
+    if new_names:
+        add_members(session, the_cell, new_names, newcomer=True)
+        for m in cell_members(session, the_cell.id):
+            if m.name in new_names:
+                exists = session.scalar(
+                    select(Attendance.id).where(Attendance.member_id == m.id, Attendance.day == the_day)
+                )
+                if not exists:
+                    session.add(Attendance(member_id=m.id, cell_id=the_cell.id, day=the_day))
         session.commit()
-    return RedirectResponse("/notes", status_code=303)
+    return back("/check", day=the_day.isoformat(), cell=the_cell.id if current_role(request) == "admin" else None)
+
+
+@app.post("/check/report")
+def check_report(
+    request: Request,
+    day: str = Form(...),
+    cancel: str = Form(""),
+    cell: int | None = Form(None),
+    session: Session = Depends(get_session),
+):
+    the_cell = resolve_cell(request, session, cell)
+    the_day = parse_day(day)
+    row = session.scalar(select(CellReport).where(CellReport.cell_id == the_cell.id, CellReport.day == the_day))
+    if cancel and row:
+        session.delete(row)
+    elif not cancel:
+        if row:
+            row.submitted_at = utcnow()
+        else:
+            session.add(CellReport(cell_id=the_cell.id, day=the_day, submitted_at=utcnow()))
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+    return back(
+        "/check",
+        day=the_day.isoformat(),
+        cell=the_cell.id if current_role(request) == "admin" else None,
+        reported="" if cancel else "1",
+    )
+
+
+# ---------- 순장: 기도제목 ----------
+
+
+@app.get("/prayer", response_class=HTMLResponse)
+def prayer_page(
+    request: Request,
+    day: str | None = None,
+    cell: int | None = None,
+    session: Session = Depends(get_session),
+):
+    the_cell = resolve_cell(request, session, cell)
+    the_day = parse_day(day)
+    members = cell_members(session, the_cell.id)
+    prayers = prayers_for_day(session, the_day, the_cell.id)
+    share_text = prayers_as_text(
+        f"{the_cell.name} 기도제목 · {fmt_day(the_day)}",
+        [(the_cell.name, [(m.name, prayers[m.id].content) for m in members if m.id in prayers])],
+    )
+    return render(
+        request,
+        "prayer.html",
+        nav="prayer",
+        cell=the_cell,
+        cells=active_cells(session),
+        members=members,
+        prayers=prayers,
+        share_text=share_text,
+        saved=request.query_params.get("saved"),
+        prayer_max=PRAYER_MAX,
+        raw_max=ai.RAW_MAX,
+        **day_nav(the_day),
+    )
+
+
+@app.post("/prayer/organize")
+def prayer_organize(
+    request: Request,
+    raw: str = Form(""),
+    cell: int | None = Form(None),
+    session: Session = Depends(get_session),
+):
+    the_cell = resolve_cell(request, session, cell)
+    roster = {m.name: m.id for m in cell_members(session, the_cell.id)}
+    if settings.ai_enabled and not ai_budget.take():
+        return JSONResponse({"error": "AI 정리를 너무 자주 눌렀어요. 잠시 후 다시 시도해 주세요."}, status_code=429)
+    try:
+        entries, used_ai = ai.organize_prayers(raw, roster)
+    except ai.AIError as err:
+        return JSONResponse({"error": str(err)}, status_code=502)
+    return {
+        "ai": used_ai,
+        "entries": [{"member_id": e.member_id, "name": e.name, "prayer": e.prayer} for e in entries],
+    }
+
+
+@app.post("/prayer/save")
+async def prayer_save(request: Request, session: Session = Depends(get_session)):
+    form = await request.form()
+    cell_param = form.get("cell")
+    the_cell = resolve_cell(request, session, int(cell_param) if cell_param and str(cell_param).isdigit() else None)
+    the_day = parse_day(str(form.get("day", "")))
+    members = {m.id: m for m in cell_members(session, the_cell.id)}
+    existing = prayers_for_day(session, the_day, the_cell.id)
+    for key, value in form.items():
+        if not key.startswith("prayer_"):
+            continue
+        try:
+            member_id = int(key.removeprefix("prayer_"))
+        except ValueError:
+            continue
+        if member_id not in members:
+            continue
+        content = str(value).strip()[:PRAYER_MAX]
+        row = existing.get(member_id)
+        if content and row:
+            row.content = content
+        elif content:
+            session.add(PrayerRequest(member_id=member_id, cell_id=the_cell.id, day=the_day, content=content))
+        elif row:
+            session.delete(row)
+    session.commit()
+    return back(
+        "/prayer",
+        day=the_day.isoformat(),
+        cell=the_cell.id if current_role(request) == "admin" else None,
+        saved="1",
+    )
+
+
+# ---------- 다락방장 ----------
 
 
 @app.get("/admin", response_class=HTMLResponse)
-def admin(request: Request, member: str = Depends(require_member), session: Session = Depends(get_session)):
-    stats = load_all_stats(session, settings.members)
-    period = current_period()
-    db_members = set(session.scalars(select(ChapterProgress.member).distinct()))
-    orphaned = sorted(db_members - set(settings.members))
+def admin_dashboard(
+    request: Request,
+    day: str | None = None,
+    _: str = Depends(require_admin),
+    session: Session = Depends(get_session),
+):
+    the_day = parse_day(day)
+    report = build_report(session, the_day)
+    trend = weekly_trend(session, the_day)
     return render(
         request,
         "admin.html",
         nav="admin",
-        rows=list(stats.values()),
-        summary=team_summary(stats, period),
-        orphaned=orphaned,
+        report=report,
+        trend=trend,
+        trend_max=max((c for _, c in trend), default=0),
+        footer_max=FOOTER_MAX,
+        **day_nav(the_day),
     )
 
 
-@app.post("/admin/toggle", response_class=HTMLResponse)
-def admin_toggle(
-    request: Request,
-    name: str = Form(...),
-    chapter: int = Form(...),
-    member: str = Depends(require_member),
+@app.post("/admin/footer")
+def admin_footer(
+    day: str = Form(...),
+    footer_note: str = Form(""),
+    _: str = Depends(require_admin),
     session: Session = Depends(get_session),
 ):
-    if name not in settings.members:
-        raise HTTPException(status_code=404)
-    valid_chapter(chapter)
-    toggle_chapter(session, name, chapter)
-    stats = load_member_stats(session, name)
-    return render(request, "partials/admin_row.html", row=stats)
-
-
-@app.post("/admin/orphans/delete")
-def delete_orphans(member: str = Depends(require_member), session: Session = Depends(get_session)):
-    for model in (ChapterProgress, ChapterNote, Activity):
-        session.execute(delete(model).where(model.member.not_in(settings.members)))
+    the_day = parse_day(day)
+    info = session.get(DayInfo, the_day) or DayInfo(day=the_day, footer_note="", prayer_summary="")
+    info.footer_note = footer_note.strip()[:FOOTER_MAX]
+    session.merge(info)
     session.commit()
-    return RedirectResponse("/admin", status_code=303)
+    return back("/admin", day=the_day.isoformat())
 
 
-@app.get("/admin/export.csv")
-def export_csv(member: str = Depends(require_member), session: Session = Depends(get_session)):
-    stats = load_all_stats(session, settings.members)
-    buf = io.StringIO()
-    buf.write("\ufeff")
-    w = csv.writer(buf)
-    w.writerow(["이름", "완료 장수", "진도율(%)", "마지막 필사"] + [f"{c}장" for c in range(1, TOTAL_CHAPTERS + 1)])
-    for s in stats.values():
-        w.writerow(
-            [s.member, s.count, s.percent, fmt_dt(s.last_completed_at)]
-            + [fmt_dt(s.completed[c], "date") if c in s.completed else "" for c in range(1, TOTAL_CHAPTERS + 1)]
-        )
-    filename = quote(f"잠언필사_진도_{now_kst():%Y%m%d}.csv")
-    return StreamingResponse(
-        iter([buf.getvalue()]),
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+@app.get("/admin/prayers", response_class=HTMLResponse)
+def admin_prayers(
+    request: Request,
+    day: str | None = None,
+    _: str = Depends(require_admin),
+    session: Session = Depends(get_session),
+):
+    the_day = parse_day(day)
+    groups = prayer_groups(session, the_day)
+    info = session.get(DayInfo, the_day)
+    share_text = prayers_as_text(
+        f"{settings.group_name} 기도제목 · {fmt_day(the_day)}",
+        [(c.name, [(m.name, content) for m, content in items]) for c, items in groups],
+    )
+    return render(
+        request,
+        "admin_prayers.html",
+        nav="admin_prayers",
+        groups=groups,
+        count=sum(len(items) for _, items in groups),
+        info=info,
+        share_text=share_text,
+        error=request.query_params.get("error"),
+        **day_nav(the_day),
     )
 
 
-@app.get("/sw.js")
-def service_worker():
-    return Response((BASE_DIR / "static" / "sw.js").read_text(), media_type="application/javascript")
+@app.post("/admin/prayers/summary")
+def admin_prayer_summary(
+    day: str = Form(...),
+    _: str = Depends(require_admin),
+    session: Session = Depends(get_session),
+):
+    the_day = parse_day(day)
+    groups = prayer_groups(session, the_day)
+    if not ai_budget.take():
+        return back("/admin/prayers", day=the_day.isoformat(), error="잠시 후 다시 시도해 주세요.")
+    try:
+        summary = ai.summarize_prayers(
+            fmt_day(the_day, with_year=True),
+            [(c.name, [(m.name, content) for m, content in items]) for c, items in groups],
+        )
+    except ai.AIError as err:
+        return back("/admin/prayers", day=the_day.isoformat(), error=str(err))
+    info = session.get(DayInfo, the_day) or DayInfo(day=the_day, footer_note="", prayer_summary="")
+    info.prayer_summary = summary
+    info.summary_at = utcnow()
+    session.merge(info)
+    session.commit()
+    return back("/admin/prayers", day=the_day.isoformat())
+
+
+# ---------- 다락방장: 명단 관리 ----------
+
+
+@app.get("/admin/roster", response_class=HTMLResponse)
+def admin_roster(request: Request, _: str = Depends(require_admin), session: Session = Depends(get_session)):
+    cells = active_cells(session)
+    members = {c.id: cell_members(session, c.id) for c in cells}
+    return render(
+        request,
+        "roster.html",
+        nav="roster",
+        cells=cells,
+        members=members,
+        total=sum(len(v) for v in members.values()),
+        imported=request.query_params.get("imported"),
+    )
+
+
+@app.post("/admin/roster/import")
+def roster_import(text: str = Form(""), _: str = Depends(require_admin), session: Session = Depends(get_session)):
+    cells_added, members_added = import_roster(session, text[:20000])
+    return back("/admin/roster", imported=f"순 {cells_added}개, 순원 {members_added}명을 추가했어요")
+
+
+@app.post("/admin/cells")
+def cell_create(name: str = Form(...), _: str = Depends(require_admin), session: Session = Depends(get_session)):
+    if name.strip():
+        import_roster(session, f"{name.strip()}:")
+    return back("/admin/roster")
+
+
+@app.post("/admin/cells/{cell_id}/update")
+def cell_update(
+    cell_id: int,
+    name: str = Form(...),
+    leader: str = Form(""),
+    _: str = Depends(require_admin),
+    session: Session = Depends(get_session),
+):
+    cell = session.get(Cell, cell_id)
+    if cell and name.strip():
+        cell.name = cell_display_name(name)[0]
+        cell.leader = leader.strip()[:NAME_MAX]
+        session.commit()
+    return back("/admin/roster")
+
+
+@app.post("/admin/cells/{cell_id}/move")
+def cell_move(
+    cell_id: int,
+    direction: str = Form(...),
+    _: str = Depends(require_admin),
+    session: Session = Depends(get_session),
+):
+    cells = active_cells(session)
+    idx = next((i for i, c in enumerate(cells) if c.id == cell_id), None)
+    if idx is not None:
+        swap = idx - 1 if direction == "up" else idx + 1
+        if 0 <= swap < len(cells):
+            cells[idx], cells[swap] = cells[swap], cells[idx]
+        for i, c in enumerate(cells):
+            c.sort_order = i + 1
+        session.commit()
+    return back("/admin/roster")
+
+
+@app.post("/admin/cells/{cell_id}/delete")
+def cell_delete(cell_id: int, _: str = Depends(require_admin), session: Session = Depends(get_session)):
+    cell = session.get(Cell, cell_id)
+    if cell:
+        cell.active = False
+        session.commit()
+    return back("/admin/roster")
+
+
+@app.post("/admin/cells/{cell_id}/members")
+def members_add(
+    cell_id: int,
+    names: str = Form(""),
+    newcomer: str = Form(""),
+    _: str = Depends(require_admin),
+    session: Session = Depends(get_session),
+):
+    cell = session.get(Cell, cell_id)
+    if cell:
+        add_members(session, cell, split_names(names)[:50], newcomer=bool(newcomer))
+        session.commit()
+    return back("/admin/roster")
+
+
+@app.post("/admin/members/{member_id}/update")
+def member_update(
+    member_id: int,
+    name: str = Form(...),
+    cell_id: int = Form(...),
+    newcomer: str = Form(""),
+    _: str = Depends(require_admin),
+    session: Session = Depends(get_session),
+):
+    member = session.get(Member, member_id)
+    target = session.get(Cell, cell_id)
+    if member and target and name.strip():
+        member.name = name.strip()[:NAME_MAX]
+        member.is_newcomer = bool(newcomer)
+        if member.cell_id != target.id:
+            member.cell_id = target.id
+            member.sort_order = len(cell_members(session, target.id)) + 1
+        session.commit()
+    return back("/admin/roster")
+
+
+@app.post("/admin/members/{member_id}/delete")
+def member_delete(member_id: int, _: str = Depends(require_admin), session: Session = Depends(get_session)):
+    member = session.get(Member, member_id)
+    if member:
+        member.active = False
+        session.commit()
+    return back("/admin/roster")

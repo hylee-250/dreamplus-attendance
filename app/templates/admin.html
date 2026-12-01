@@ -1,45 +1,131 @@
 {% extends "base.html" %}
-{% block title %}전체 표 · {{ app_title }}{% endblock %}
+{% block title %}출석 현황 · {{ report.day | day }}{% endblock %}
 {% block content %}
 <div class="flex flex-wrap items-end justify-between gap-3">
   <div>
-    <h1 class="text-xl font-bold sm:text-2xl">전체 진도표</h1>
-    <p class="mt-0.5 text-sm text-stone-500">칸을 눌러 대신 체크하거나 취소할 수 있어요 · 평균 {{ summary.avg_percent }}%</p>
+    <p class="text-xs font-bold tracking-widest text-gold-600">{{ settings.brand }} · {{ settings.group_name }}</p>
+    <h1 class="mt-1 text-2xl font-extrabold tracking-tight">{{ report.day.year }} 출석부</h1>
   </div>
-  <a href="/admin/export.csv" class="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-stone-700 dark:bg-white dark:text-stone-900">
-    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/></svg>
-    CSV 내려받기
-  </a>
+  {% with path="/admin", extra={} %}{% include "partials/day_nav.html" %}{% endwith %}
 </div>
 
-{% if orphaned %}
-<div class="mt-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-  <p>명단(MEMBERS)에서 빠진 이름의 기록이 남아 있어요: <b>{{ orphaned | join(", ") }}</b></p>
-  <p class="mt-1 text-xs">이름을 바꿨다면 MEMBERS에 원래 이름으로 다시 넣으면 기록이 돌아와요.</p>
-  <form method="post" action="/admin/orphans/delete" class="mt-2" onsubmit="return confirm('명단에 없는 이름의 기록을 모두 삭제할까요? 되돌릴 수 없어요.')">
-    <button class="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700">이 기록 삭제</button>
-  </form>
+{% if not settings.codes_configured %}
+<div class="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800 ring-1 ring-red-200">
+  <b>기본 입장 코드를 쓰는 중이에요.</b> 배포 환경 변수에 <code>LEADER_CODE</code>, <code>ADMIN_CODE</code>, <code>SECRET_KEY</code>를 넣어 주세요.
 </div>
 {% endif %}
 
-<div class="card mt-4 overflow-x-auto">
-  <table class="w-full border-separate border-spacing-0 text-sm">
-    <thead>
-      <tr class="text-xs text-stone-500">
-        <th class="sticky left-0 z-10 bg-white px-3 py-2.5 text-left font-semibold dark:bg-stone-900">이름</th>
-        <th class="px-2 py-2.5 font-semibold">진도</th>
-        {% for c in range(1, TOTAL_CHAPTERS + 1) %}
-        <th class="px-0.5 py-2.5 font-medium tabular-nums">{{ c }}</th>
-        {% endfor %}
-      </tr>
-    </thead>
-    <tbody>
-      {% for row in rows %}
-      {% include "partials/admin_row.html" %}
-      {% else %}
-      <tr><td colspan="33" class="px-4 py-10 text-center text-stone-500">등록된 멤버가 없어요.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
+{% if not report.rows %}
+<div class="card mt-5 p-6 text-center">
+  <p class="text-lg font-bold">아직 등록된 순이 없어요</p>
+  <p class="mt-1 text-sm text-bark-600">순과 순원 명단을 한 번에 붙여넣어 등록할 수 있어요.</p>
+  <a href="/admin/roster" class="btn-primary mt-4 inline-flex">명단 등록하러 가기</a>
 </div>
+{% else %}
+
+<div class="mt-5 grid grid-cols-3 gap-2 sm:gap-3">
+  <div class="card p-3 sm:p-5">
+    <p class="text-xl font-extrabold tracking-tight sm:text-3xl">{{ report.present }}명</p>
+    <p class="mt-1 text-[11px] text-bark-500 sm:text-xs">총 출석</p>
+  </div>
+  <div class="card p-3 sm:p-5">
+    <p class="text-xl font-extrabold tracking-tight sm:text-3xl">{{ report.reported }}<span class="text-base text-bark-500 sm:text-xl">/{{ report.rows|length }}</span>개 순</p>
+    <p class="mt-1 text-[11px] text-bark-500 sm:text-xs">출결 보고</p>
+  </div>
+  <div class="card p-3 sm:p-5">
+    <p class="text-xl font-extrabold tracking-tight sm:text-3xl">{{ report.present }}/{{ report.total }}</p>
+    <p class="mt-1 text-[11px] text-bark-500 sm:text-xs">전체 출석률 ({{ report.percent }}%)</p>
+  </div>
+</div>
+
+<div class="mt-4 flex flex-wrap items-center gap-2">
+  <button type="button" id="save-image" class="btn-primary">
+    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.6-4.6a2 2 0 012.8 0L16 16m-2-2l1.6-1.6a2 2 0 012.8 0L20 14M14 8h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+    <span class="when-idle">이미지로 저장</span><span class="when-busy hidden">만드는 중…</span>
+  </button>
+  <a href="/admin/prayers?day={{ day.isoformat() }}" class="btn-ghost">이날 기도제목 보기</a>
+  {% set missing = report.rows | rejectattr("reported_at") | list %}
+  {% if missing %}
+  <p class="w-full text-sm text-bark-600 sm:ml-auto sm:w-auto">
+    <span class="font-semibold text-gold-600">미보고 {{ missing|length }}개 순</span> · {{ missing | map(attribute="cell.name") | join(", ") }}
+  </p>
+  {% endif %}
+</div>
+
+<section class="mt-4 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-cream-200">
+  <div class="hidden grid-cols-[110px_120px_minmax(0,1fr)_minmax(0,0.9fr)] bg-bark-800 px-4 py-3 text-xs font-semibold text-cream-100 md:grid">
+    <div>순</div><div>출석</div><div>출석자</div><div>결석자</div>
+  </div>
+  {% for r in report.rows %}
+  <a href="/check?cell={{ r.cell.id }}&day={{ day.isoformat() }}" class="group block border-t border-cream-200 px-4 py-3.5 first:border-t-0 hover:bg-cream-50 md:grid md:grid-cols-[110px_120px_minmax(0,1fr)_minmax(0,0.9fr)] md:items-center md:gap-0 {{ 'bg-cream-50/60' if loop.index is even }}">
+    <div class="flex items-center justify-between md:block">
+      <p class="font-bold">{{ r.cell.name }}</p>
+      <p class="text-[11px] md:mt-0.5 {{ 'text-emerald-700' if r.reported_at else 'text-bark-500/70' }}">{{ ("보고 " ~ (r.reported_at | time)) if r.reported_at else "미보고" }}</p>
+    </div>
+    <div class="mt-2 flex items-center gap-3 md:mt-0 md:block">
+      <p class="text-sm font-extrabold tabular-nums">{{ r.count }}/{{ r.total }}</p>
+      <div class="h-1.5 w-24 overflow-hidden rounded-full bg-cream-200 md:mt-1.5 md:w-20"><div class="h-full rounded-full bg-gold-500" style="width: {{ r.percent }}%"></div></div>
+      <p class="text-[11px] text-bark-500 md:mt-1">{{ r.percent }}%</p>
+    </div>
+    <div class="mt-2 flex flex-wrap gap-1.5 md:mt-0 md:pr-3">
+      {% for p in r.present %}<span class="chip-present">{{ p.label }}</span>{% else %}<span class="text-xs text-bark-500/70 md:hidden">출석자 없음</span>{% endfor %}
+    </div>
+    <div class="mt-1.5 flex flex-wrap gap-1.5 md:mt-0">
+      {% for p in r.absent %}<span class="chip-absent">{{ p.label }}</span>{% endfor %}
+    </div>
+  </a>
+  {% endfor %}
+</section>
+{% if report.footnotes %}
+<p class="mt-3 px-1 text-xs leading-relaxed text-bark-500">※ {{ report.footnotes | join(" · ") }}</p>
+{% endif %}
+
+<div class="mt-5 grid gap-4 md:grid-cols-2">
+  <section class="card p-4 sm:p-5">
+    <h2 class="font-bold">최근 8주 출석</h2>
+    <div class="mt-4 flex h-36 items-end gap-2">
+      {% for d, c in trend %}
+      <a href="/admin?day={{ d.isoformat() }}" class="group flex flex-1 flex-col items-center gap-1" title="{{ d | day }} {{ c }}명">
+        <span class="text-[11px] font-bold tabular-nums {{ 'text-bark-900' if d == day else 'text-bark-500' }}">{{ c }}</span>
+        <span class="w-full rounded-t-md {{ 'bg-gold-500' if d == day else 'bg-cream-300 group-hover:bg-gold-400' }}" style="height: {{ (c / trend_max * 96) | round | int if trend_max else 0 }}px; min-height: 3px"></span>
+        <span class="text-[10px] text-bark-500">{{ d.month }}/{{ d.day }}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+
+  <form method="post" action="/admin/footer" class="card p-4 sm:p-5">
+    <input type="hidden" name="day" value="{{ day.isoformat() }}">
+    <h2 class="font-bold">이미지 하단 메모</h2>
+    <p class="mt-1 text-xs text-bark-500">한 줄에 하나씩 ※ 표시로 이미지 아래에 들어가요. 순원 메모(*)는 자동으로 붙어요.</p>
+    <textarea name="footer_note" rows="3" maxlength="{{ footer_max }}" class="field mt-3 text-sm" placeholder="예) 이동경순 결석자 일부 명단 미기재">{{ report.footer_note }}</textarea>
+    <button class="btn-dark mt-3">저장</button>
+  </form>
+</div>
+
+<div class="export-stage" aria-hidden="true">{% include "partials/report_card.html" %}</div>
+
+<dialog id="image-dialog" class="w-[min(96vw,720px)] rounded-2xl p-0 backdrop:bg-black/50">
+  <div class="flex items-center justify-between border-b border-cream-200 px-4 py-3">
+    <p class="font-bold">출석부 이미지</p>
+    <button type="button" class="rounded-lg px-2 py-1 text-sm text-bark-600 hover:bg-cream-100" onclick="this.closest('dialog').close()">닫기</button>
+  </div>
+  <div class="max-h-[65vh] overflow-auto bg-cream-100 p-3"><img id="image-preview" alt="출석부 이미지 미리보기" class="mx-auto w-full rounded-lg shadow"></div>
+  <div class="flex flex-wrap gap-2 px-4 py-3">
+    <a id="image-download" class="btn-primary flex-1 justify-center" download>PNG 내려받기</a>
+    <button type="button" id="image-share" class="btn-ghost hidden flex-1 justify-center">공유하기 (카톡 등)</button>
+  </div>
+  <p class="px-4 pb-4 text-xs text-bark-500">휴대폰에서는 이미지를 길게 눌러 사진첩에 저장할 수도 있어요.</p>
+</dialog>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/modern-screenshot@4.7.0/dist/index.js"></script>
+<script>
+  setupImageExport({
+    button: "save-image",
+    card: "report-card",
+    filename: "{{ settings.group_name }}_출석부_{{ day.isoformat() }}.png",
+  });
+</script>
 {% endblock %}

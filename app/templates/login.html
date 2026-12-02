@@ -28,7 +28,7 @@
       {% for c in cells %}
       <label class="cell-pick">
         <input type="radio" name="cell_id" value="{{ c.id }}" class="peer sr-only" required>
-        <span class="block rounded-xl border border-cream-200 bg-white px-2 py-3 text-center text-[15px] font-bold shadow-sm transition peer-checked:border-bark-800 peer-checked:bg-bark-800 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-gold-500">{{ c.name }}</span>
+        <span class="block rounded-xl border border-cream-200 bg-white px-2 py-3 text-center text-[15px] font-bold shadow-sm transition peer-checked:border-bark-800 peer-checked:bg-bark-800 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-gold-500">{{ c.name }}{% if c.started_on and c.started_on > today %}<span class="mt-0.5 block text-[10px] font-semibold opacity-70">{{ c.started_on.month }}/{{ c.started_on.day }}부터</span>{% endif %}</span>
       </label>
       {% endfor %}
     </div>

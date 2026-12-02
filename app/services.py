@@ -2,7 +2,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from .config import KST
@@ -85,51 +85,107 @@ def parse_roster(text: str) -> list[tuple[str, str, list[str]]]:
     return result
 
 
-def import_roster(session: Session, text: str) -> tuple[int, int]:
+def import_roster(session: Session, text: str, start_day: date | None = None) -> tuple[int, int]:
+    """명단을 더합니다. 이름이 같은 현재 순이 있으면 거기에 없는 순원만 추가해요."""
     cells_added = members_added = 0
     next_order = (session.scalar(select(Cell.sort_order).order_by(Cell.sort_order.desc()).limit(1)) or 0) + 1
     for name, leader, names in parse_roster(text):
-        cell = session.scalar(select(Cell).where(Cell.name == name))
+        cell = session.scalar(select(Cell).where(Cell.name == name, Cell.ended_on.is_(None)))
         if cell is None:
-            cell = Cell(name=name, leader=leader, sort_order=next_order)
+            cell = Cell(name=name, leader=leader, sort_order=next_order, started_on=start_day)
             next_order += 1
             session.add(cell)
             session.flush()
             cells_added += 1
-        cell.active = True
-        members_added += add_members(session, cell, names)
+        members_added += add_members(session, cell, names, start_day=start_day)
     session.commit()
     return cells_added, members_added
 
 
-def add_members(session: Session, cell: Cell, names: list[str], newcomer: bool = False) -> int:
-    existing = {m.name: m for m in session.scalars(select(Member).where(Member.cell_id == cell.id))}
+def replace_roster(session: Session, text: str, start_day: date) -> tuple[int, int, int]:
+    """
+    start_day부터 새 명단으로 바꿉니다. 지금 명단은 start_day 전날까지만 유효해져서
+    지난 날짜의 출결표·기도제목은 예전 명단 그대로 보여요.
+    """
+    if not parse_roster(text):
+        return 0, 0, 0
+    ended = 0
+    for cell in session.scalars(select(Cell).where(or_(Cell.ended_on.is_(None), Cell.ended_on > start_day))):
+        cell.ended_on = start_day
+        ended += 1
+        for m in session.scalars(
+            select(Member).where(Member.cell_id == cell.id, or_(Member.ended_on.is_(None), Member.ended_on > start_day))
+        ):
+            m.ended_on = start_day
+    session.flush()
+    cells_added, members_added = import_roster(session, text, start_day=start_day)
+    return ended, cells_added, members_added
+
+
+def roster_as_text(session: Session, cells: list[Cell]) -> str:
+    return "\n".join(f"{c.name}: {', '.join(m.name for m in cell_members(session, c.id))}" for c in cells)
+
+
+def add_members(
+    session: Session, cell: Cell, names: list[str], newcomer: bool = False, start_day: date | None = None
+) -> int:
+    existing = {
+        m.name: m
+        for m in session.scalars(select(Member).where(Member.cell_id == cell.id).order_by(Member.id))
+    }
     order = max((m.sort_order for m in existing.values()), default=0) + 1
     added = 0
     for name in names:
         member = existing.get(name)
         if member:
-            member.active = True
+            if member.ended_on is not None:
+                member.ended_on = None
+                member.active = True
             continue
-        session.add(Member(cell_id=cell.id, name=name, is_newcomer=newcomer, sort_order=order))
+        session.add(
+            Member(cell_id=cell.id, name=name, is_newcomer=newcomer, sort_order=order, started_on=start_day)
+        )
         order += 1
         added += 1
     session.flush()
     return added
 
 
-def active_cells(session: Session) -> list[Cell]:
-    return list(session.scalars(select(Cell).where(Cell.active.is_(True)).order_by(Cell.sort_order, Cell.id)))
+def effective_on(model, day: date):
+    return and_(
+        or_(model.started_on.is_(None), model.started_on <= day),
+        or_(model.ended_on.is_(None), model.ended_on > day),
+    )
 
 
-def cell_members(session: Session, cell_id: int) -> list[Member]:
+def cells_on(session: Session, day: date) -> list[Cell]:
+    return list(session.scalars(select(Cell).where(effective_on(Cell, day)).order_by(Cell.sort_order, Cell.id)))
+
+
+def current_cells(session: Session) -> list[Cell]:
+    """오늘 유효하거나 앞으로 시작될 순 (명단 관리·로그인용)."""
+    today = today_kst()
     return list(
         session.scalars(
-            select(Member)
-            .where(Member.cell_id == cell_id, Member.active.is_(True))
-            .order_by(Member.sort_order, Member.id)
+            select(Cell)
+            .where(or_(Cell.ended_on.is_(None), Cell.ended_on > today))
+            .order_by(Cell.started_on.is_not(None), Cell.started_on, Cell.sort_order, Cell.id)
         )
     )
+
+
+def cell_is_current(cell: Cell) -> bool:
+    return cell.ended_on is None or cell.ended_on > today_kst()
+
+
+def cell_members(session: Session, cell_id: int, day: date | None = None) -> list[Member]:
+    q = select(Member).where(Member.cell_id == cell_id)
+    if day is None:
+        today = today_kst()
+        q = q.where(or_(Member.ended_on.is_(None), Member.ended_on > today))
+    else:
+        q = q.where(effective_on(Member, day))
+    return list(session.scalars(q.order_by(Member.sort_order, Member.id)))
 
 
 @dataclass
@@ -195,9 +251,11 @@ class DayReport:
 
 
 def build_report(session: Session, day: date, cell_id: int | None = None) -> DayReport:
-    cells = active_cells(session)
     if cell_id is not None:
-        cells = [c for c in cells if c.id == cell_id]
+        cell = session.get(Cell, cell_id)
+        cells = [cell] if cell else []
+    else:
+        cells = cells_on(session, day)
     cell_ids = [c.id for c in cells]
 
     present_rows = session.execute(
@@ -220,7 +278,7 @@ def build_report(session: Session, day: date, cell_id: int | None = None) -> Day
     )
     roster = session.scalars(
         select(Member)
-        .where(Member.cell_id.in_(cell_ids), Member.active.is_(True))
+        .where(Member.cell_id.in_(cell_ids), effective_on(Member, day))
         .order_by(Member.sort_order, Member.id)
     ).all()
 
@@ -255,8 +313,8 @@ def prayers_for_day(session: Session, day: date, cell_id: int | None = None) -> 
 def prayer_groups(session: Session, day: date) -> list[tuple[Cell, list[tuple[Member, str]]]]:
     prayers = prayers_for_day(session, day)
     groups = []
-    for cell in active_cells(session):
-        items = [(m, prayers[m.id].content) for m in cell_members(session, cell.id) if m.id in prayers]
+    for cell in cells_on(session, day):
+        items = [(m, prayers[m.id].content) for m in cell_members(session, cell.id, day) if m.id in prayers]
         groups.append((cell, items))
     return groups
 

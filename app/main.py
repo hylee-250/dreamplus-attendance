@@ -22,15 +22,19 @@ from .db import get_session, init_db
 from .models import Attendance, AttendanceNote, Cell, CellReport, DayInfo, Member, PrayerRequest, utcnow
 from .services import (
     NAME_MAX,
-    active_cells,
     add_members,
     build_report,
     cell_display_name,
+    cell_is_current,
     cell_members,
+    cells_on,
+    current_cells,
     default_day,
     fmt_day,
     import_roster,
     parse_day,
+    replace_roster,
+    roster_as_text,
     prayer_groups,
     prayers_as_text,
     prayers_for_day,
@@ -74,7 +78,7 @@ def fmt_time(dt) -> str:
 
 templates.env.filters["day"] = fmt_day
 templates.env.filters["time"] = fmt_time
-templates.env.globals.update(settings=settings)
+templates.env.globals.update(settings=settings, timedelta=timedelta)
 
 
 class _AIBudget:
@@ -118,16 +122,16 @@ def require_admin(request: Request) -> str:
     return role
 
 
-def resolve_cell(request: Request, session: Session, cell_id: int | None) -> Cell:
+def resolve_cell(request: Request, session: Session, cell_id: int | None, day: date | None = None) -> Cell:
     role = require_login(request)
     if role == "leader":
         cell_id = request.session.get("cell_id")
     cell = session.get(Cell, cell_id) if cell_id else None
-    if cell is None or not cell.active:
-        if role == "leader":
-            request.session.clear()
-            raise HTTPException(status_code=303, headers={"Location": "/login?error=cell"})
-        cells = active_cells(session)
+    if role == "leader" and (cell is None or not cell_is_current(cell)):
+        request.session.clear()
+        raise HTTPException(status_code=303, headers={"Location": "/login?error=cell"})
+    if cell is None:
+        cells = cells_on(session, day or default_day()) or current_cells(session)
         if not cells:
             raise HTTPException(status_code=303, headers={"Location": "/admin/roster"})
         cell = cells[0]
@@ -192,7 +196,9 @@ def index(request: Request):
 
 @app.get("/login", response_class=HTMLResponse)
 def login_page(request: Request, session: Session = Depends(get_session)):
-    return render(request, "login.html", cells=active_cells(session), error=request.query_params.get("error"))
+    return render(
+        request, "login.html", cells=current_cells(session), today=today_kst(), error=request.query_params.get("error")
+    )
 
 
 @app.post("/login")
@@ -217,7 +223,7 @@ def login(
     if not accepted:
         return back("/login", error="code")
     cell = session.get(Cell, cell_id) if cell_id else None
-    if cell is None or not cell.active:
+    if cell is None or not cell_is_current(cell):
         return back("/login", error="cell")
     request.session.clear()
     request.session.update(role="leader", cell_id=cell.id)
@@ -237,7 +243,7 @@ def check_context(session: Session, cell: Cell, day: date) -> dict:
     report = build_report(session, day, cell.id)
     row = report.rows[0]
     present_ids = {p.id for p in row.present}
-    members = cell_members(session, cell.id)
+    members = cell_members(session, cell.id, day)
     extra = [p for p in row.present if p.id not in {m.id for m in members}]
     notes = {p.id: p.note for p in row.present + row.absent if p.note}
     return {
@@ -247,8 +253,15 @@ def check_context(session: Session, cell: Cell, day: date) -> dict:
         "extra_present": extra,
         "present_ids": present_ids,
         "notes": notes,
+        "cell_missing_on_day": (cell.started_on is not None and cell.started_on > day)
+        or (cell.ended_on is not None and cell.ended_on <= day),
         **day_nav(day),
     }
+
+
+def cell_choices(session: Session, day: date, cell: Cell) -> list[Cell]:
+    cells = cells_on(session, day)
+    return cells if cell in cells else [cell, *cells]
 
 
 @app.get("/check", response_class=HTMLResponse)
@@ -258,9 +271,12 @@ def check_page(
     cell: int | None = None,
     session: Session = Depends(get_session),
 ):
-    the_cell = resolve_cell(request, session, cell)
-    ctx = check_context(session, the_cell, parse_day(day))
-    return render(request, "check.html", nav="check", cells=active_cells(session), **ctx)
+    the_day = parse_day(day)
+    the_cell = resolve_cell(request, session, cell, the_day)
+    if day is None and the_cell.started_on and the_cell.started_on > the_day:
+        the_day = the_cell.started_on
+    ctx = check_context(session, the_cell, the_day)
+    return render(request, "check.html", nav="check", cells=cell_choices(session, the_day, the_cell), **ctx)
 
 
 @app.post("/check/toggle", response_class=HTMLResponse)
@@ -308,7 +324,7 @@ def check_all(
                 select(Attendance.member_id).where(Attendance.cell_id == the_cell.id, Attendance.day == the_day)
             )
         )
-        for m in cell_members(session, the_cell.id):
+        for m in cell_members(session, the_cell.id, the_day):
             if m.id not in present:
                 session.add(Attendance(member_id=m.id, cell_id=the_cell.id, day=the_day))
         message = "모두 출석으로 표시했어요"
@@ -357,8 +373,8 @@ def check_newcomer(
     the_day = parse_day(day)
     new_names = split_names(names)[:10]
     if new_names:
-        add_members(session, the_cell, new_names, newcomer=True)
-        for m in cell_members(session, the_cell.id):
+        add_members(session, the_cell, new_names, newcomer=True, start_day=the_day)
+        for m in cell_members(session, the_cell.id, the_day):
             if m.name in new_names:
                 exists = session.scalar(
                     select(Attendance.id).where(Attendance.member_id == m.id, Attendance.day == the_day)
@@ -409,9 +425,11 @@ def prayer_page(
     cell: int | None = None,
     session: Session = Depends(get_session),
 ):
-    the_cell = resolve_cell(request, session, cell)
     the_day = parse_day(day)
-    members = cell_members(session, the_cell.id)
+    the_cell = resolve_cell(request, session, cell, the_day)
+    if day is None and the_cell.started_on and the_cell.started_on > the_day:
+        the_day = the_cell.started_on
+    members = cell_members(session, the_cell.id, the_day)
     prayers = prayers_for_day(session, the_day, the_cell.id)
     share_text = prayers_as_text(
         f"{the_cell.name} 기도제목 · {fmt_day(the_day)}",
@@ -422,7 +440,7 @@ def prayer_page(
         "prayer.html",
         nav="prayer",
         cell=the_cell,
-        cells=active_cells(session),
+        cells=cell_choices(session, the_day, the_cell),
         members=members,
         prayers=prayers,
         share_text=share_text,
@@ -437,11 +455,12 @@ def prayer_page(
 def prayer_organize(
     request: Request,
     raw: str = Form(""),
+    day: str = Form(""),
     cell: int | None = Form(None),
     session: Session = Depends(get_session),
 ):
     the_cell = resolve_cell(request, session, cell)
-    roster = {m.name: m.id for m in cell_members(session, the_cell.id)}
+    roster = {m.name: m.id for m in cell_members(session, the_cell.id, parse_day(day))}
     if settings.ai_enabled and not ai_budget.take():
         return JSONResponse({"error": "AI 정리를 너무 자주 눌렀어요. 잠시 후 다시 시도해 주세요."}, status_code=429)
     try:
@@ -460,7 +479,7 @@ async def prayer_save(request: Request, session: Session = Depends(get_session))
     cell_param = form.get("cell")
     the_cell = resolve_cell(request, session, int(cell_param) if cell_param and str(cell_param).isdigit() else None)
     the_day = parse_day(str(form.get("day", "")))
-    members = {m.id: m for m in cell_members(session, the_cell.id)}
+    members = {m.id: m for m in cell_members(session, the_cell.id, the_day)}
     existing = prayers_for_day(session, the_day, the_cell.id)
     for key, value in form.items():
         if not key.startswith("prayer_"):
@@ -585,29 +604,59 @@ def admin_prayer_summary(
 
 @app.get("/admin/roster", response_class=HTMLResponse)
 def admin_roster(request: Request, _: str = Depends(require_admin), session: Session = Depends(get_session)):
-    cells = active_cells(session)
+    today = today_kst()
+    cells = current_cells(session)
     members = {c.id: cell_members(session, c.id) for c in cells}
+    now_cells = [c for c in cells if c.started_on is None or c.started_on <= today]
+    upcoming = [c for c in cells if c.started_on is not None and c.started_on > today]
     return render(
         request,
         "roster.html",
         nav="roster",
         cells=cells,
+        now_cells=now_cells,
+        upcoming=upcoming,
         members=members,
-        total=sum(len(v) for v in members.values()),
+        total=sum(len(members[c.id]) for c in now_cells),
+        roster_text=roster_as_text(session, now_cells),
+        next_sunday=today + timedelta(days=(6 - today.weekday()) % 7),
         imported=request.query_params.get("imported"),
     )
 
 
 @app.post("/admin/roster/import")
 def roster_import(text: str = Form(""), _: str = Depends(require_admin), session: Session = Depends(get_session)):
-    cells_added, members_added = import_roster(session, text[:20000])
+    # The very first roster applies to every date, so past Sundays can still be filled in.
+    start = default_day() if current_cells(session) else None
+    cells_added, members_added = import_roster(session, text[:20000], start_day=start)
     return back("/admin/roster", imported=f"순 {cells_added}개, 순원 {members_added}명을 추가했어요")
+
+
+@app.post("/admin/roster/replace")
+def roster_replace(
+    text: str = Form(""),
+    start_day: str = Form(...),
+    _: str = Depends(require_admin),
+    session: Session = Depends(get_session),
+):
+    try:
+        the_day = date.fromisoformat(start_day)
+    except ValueError:
+        return back("/admin/roster", imported="시작 날짜를 다시 골라 주세요")
+    ended, cells_added, members_added = replace_roster(session, text[:20000], the_day)
+    if not cells_added:
+        return back("/admin/roster", imported="새 명단을 읽지 못했어요. '순 이름: 순원들' 형식인지 확인해 주세요")
+    return back(
+        "/admin/roster",
+        imported=f"{fmt_day(the_day)}부터 새 명단(순 {cells_added}개, 순원 {members_added}명)이 적용돼요. "
+        f"예전 순 {ended}개는 그 전 날짜 기록에 그대로 남아요",
+    )
 
 
 @app.post("/admin/cells")
 def cell_create(name: str = Form(...), _: str = Depends(require_admin), session: Session = Depends(get_session)):
     if name.strip():
-        import_roster(session, f"{name.strip()}:")
+        import_roster(session, f"{name.strip()}:", start_day=default_day())
     return back("/admin/roster")
 
 
@@ -634,7 +683,7 @@ def cell_move(
     _: str = Depends(require_admin),
     session: Session = Depends(get_session),
 ):
-    cells = active_cells(session)
+    cells = current_cells(session)
     idx = next((i for i, c in enumerate(cells) if c.id == cell_id), None)
     if idx is not None:
         swap = idx - 1 if direction == "up" else idx + 1
@@ -651,6 +700,9 @@ def cell_delete(cell_id: int, _: str = Depends(require_admin), session: Session 
     cell = session.get(Cell, cell_id)
     if cell:
         cell.active = False
+        cell.ended_on = today_kst()
+        for m in cell_members(session, cell.id):
+            m.ended_on = cell.ended_on
         session.commit()
     return back("/admin/roster")
 
@@ -665,7 +717,7 @@ def members_add(
 ):
     cell = session.get(Cell, cell_id)
     if cell:
-        add_members(session, cell, split_names(names)[:50], newcomer=bool(newcomer))
+        add_members(session, cell, split_names(names)[:50], newcomer=bool(newcomer), start_day=default_day())
         session.commit()
     return back("/admin/roster")
 
@@ -696,5 +748,6 @@ def member_delete(member_id: int, _: str = Depends(require_admin), session: Sess
     member = session.get(Member, member_id)
     if member:
         member.active = False
+        member.ended_on = today_kst()
         session.commit()
     return back("/admin/roster")

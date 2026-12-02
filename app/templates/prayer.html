@@ -109,6 +109,7 @@
     try {
       const body = new FormData();
       body.append("raw", raw);
+      body.append("day", {{ day.isoformat() | tojson }});
       if (cellParam) body.append("cell", cellParam);
       const res = await fetch("/prayer/organize", { method: "POST", body });
       const data = await res.json().catch(() => ({}));

@@ -52,7 +52,6 @@ FastAPI로 만들었고 Cloudtype에 배포하며 Neon(PostgreSQL)을 DB로 씁�
 | `ANTHROPIC_API_KEY` | Claude API 키 (선택) |
 | `CLAUDE_MODEL` | 기본 `claude-sonnet-5-5` |
 | `BRAND`, `GROUP_NAME` | 화면·이미지 상단 이름 (기본 `DREAM PLUS`, `은혜다락방`) |
-
 | `AUTH_GRACE_MINUTES` | 코드를 넣은 뒤 다른 순으로 바꾸거나 나갔다 다시 들어올 때 코드를 다시 묻지 않는 시간(분). 기본 30 |
 
 한 번 들어오면 그 기기에서는 120일 동안 로그인이 유지됩니다. `나가기`를 누르면 로그아웃되지만, 코드를 넣은 지 30분 안이면 코드 없이 다시 들어올 수 있습니다(순장 코드로는 순장만, 다락방장 코드로는 둘 다).

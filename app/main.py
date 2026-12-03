@@ -461,12 +461,13 @@ def prayer_organize(
 ):
     the_cell = resolve_cell(request, session, cell)
     roster = {m.name: m.id for m in cell_members(session, the_cell.id, parse_day(day))}
+    # Errors go out as 200 + {"error"}: hosting proxies may replace 5xx bodies with their own page.
     if settings.ai_enabled and not ai_budget.take():
-        return JSONResponse({"error": "AI 정리를 너무 자주 눌렀어요. 잠시 후 다시 시도해 주세요."}, status_code=429)
+        return JSONResponse({"error": "AI 정리를 너무 자주 눌렀어요. 잠시 후 다시 시도해 주세요."})
     try:
         entries, used_ai = ai.organize_prayers(raw, roster)
     except ai.AIError as err:
-        return JSONResponse({"error": str(err)}, status_code=502)
+        return JSONResponse({"error": str(err)})
     return {
         "ai": used_ai,
         "entries": [{"member_id": e.member_id, "name": e.name, "prayer": e.prayer} for e in entries],
@@ -570,8 +571,20 @@ def admin_prayers(
         info=info,
         share_text=share_text,
         error=request.query_params.get("error"),
+        ai_ok=request.query_params.get("ai_ok"),
         **day_nav(the_day),
     )
+
+
+@app.post("/admin/ai-check")
+def admin_ai_check(day: str = Form(""), _: str = Depends(require_admin)):
+    if not ai_budget.take():
+        return back("/admin/prayers", day=day, error="잠시 후 다시 시도해 주세요.")
+    try:
+        result = ai.check_connection()
+    except ai.AIError as err:
+        return back("/admin/prayers", day=day, error=str(err))
+    return back("/admin/prayers", day=day, ai_ok=result)
 
 
 @app.post("/admin/prayers/summary")

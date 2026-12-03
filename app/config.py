@@ -33,8 +33,8 @@ class Settings:
     admin_code: str = field(default_factory=lambda: _env("ADMIN_CODE"))
     # Without SECRET_KEY, sessions survive only until the next restart.
     secret_key: str = field(default_factory=lambda: _env("SECRET_KEY") or secrets.token_urlsafe(32))
-    anthropic_api_key: str = field(default_factory=lambda: _env("ANTHROPIC_API_KEY"))
-    claude_model: str = field(default_factory=lambda: _env("CLAUDE_MODEL", "claude-sonnet-5-5"))
+    anthropic_api_key: str = field(default_factory=lambda: _env("ANTHROPIC_API_KEY").strip("\"'"))
+    claude_model: str = field(default_factory=lambda: _env("CLAUDE_MODEL") or "claude-sonnet-5-5")
 
     @property
     def codes_configured(self) -> bool:

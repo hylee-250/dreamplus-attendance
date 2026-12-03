@@ -1,5 +1,6 @@
 """Claude API 연동. 키가 없으면 규칙 기반으로 간단히 나눠 주는 대체 모드로 동작합니다."""
 
+import logging
 import re
 from dataclasses import dataclass
 
@@ -8,6 +9,8 @@ import anthropic
 from .config import settings
 
 RAW_MAX = 8000
+
+log = logging.getLogger("app.ai")
 
 ORGANIZE_SYSTEM = """당신은 교회 대학청년부 순장을 돕는 비서입니다.
 순장이 순모임에서 받아 적은 기도제목 메모(카톡 복붙, 줄임말, 섞인 순서 등)를 순원별로 정리합니다.
@@ -75,18 +78,46 @@ def _client() -> anthropic.Anthropic:
     return anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=90, max_retries=1)
 
 
-def _explain(err: anthropic.APIError) -> str:
+def _explain(err: Exception) -> str:
     status = getattr(err, "status_code", None)
-    text = str(err).lower()
+    detail = str(getattr(err, "message", "") or err)[:300]
+    log.warning("Claude API error: %s status=%s detail=%s", type(err).__name__, status, detail)
+    text = detail.lower()
+    if isinstance(err, anthropic.APITimeoutError):
+        return "Claude 응답이 너무 오래 걸려 멈췄어요. 메모를 조금 나눠서 다시 시도해 주세요."
+    if isinstance(err, anthropic.APIConnectionError):
+        return "서버에서 Claude(api.anthropic.com)에 연결하지 못했어요. 배포 서버의 외부 접속을 확인해 주세요."
     if status == 401:
-        return "Claude API 키가 올바르지 않아요. ANTHROPIC_API_KEY를 확인해 주세요."
+        return "Claude API 키가 올바르지 않아요. ANTHROPIC_API_KEY 값(앞뒤 공백·따옴표 포함 여부)을 확인해 주세요."
     if "credit" in text or "billing" in text:
-        return "Claude API 크레딧이 부족하거나 만료됐어요. 직접 입력은 계속 쓸 수 있어요."
+        return "Claude API 크레딧이 부족하거나 만료됐어요. console.anthropic.com의 Billing을 확인해 주세요."
+    if status == 403:
+        return f"이 API 키로는 Claude를 쓸 권한이 없어요. ({detail})"
     if status == 429:
         return "요청이 몰려 잠시 막혔어요. 조금 뒤에 다시 눌러 주세요."
-    if status == 404:
-        return f"모델 '{settings.claude_model}'을 찾지 못했어요. CLAUDE_MODEL 값을 확인해 주세요."
-    return "Claude API 호출에 실패했어요. 잠시 후 다시 시도해 주세요."
+    if status == 404 or "model" in text:
+        return f"모델 '{settings.claude_model}'을 쓸 수 없어요. CLAUDE_MODEL 값을 확인해 주세요. ({detail})"
+    if status and status >= 500:
+        return "Claude 서버가 잠시 불안정해요. 조금 뒤에 다시 눌러 주세요."
+    return f"Claude API 호출에 실패했어요. ({type(err).__name__} {status or ''}: {detail})"
+
+
+def _create(**kwargs):
+    try:
+        return _client().messages.create(model=settings.claude_model, **kwargs)
+    except anthropic.APIError as err:
+        raise AIError(_explain(err)) from err
+    except Exception as err:  # SDK/transport errors outside APIError still need a readable message
+        log.exception("Unexpected Claude client error")
+        raise AIError(_explain(err)) from err
+
+
+def check_connection() -> str:
+    """아주 짧은 요청으로 키·크레딧·모델을 확인합니다. 실패하면 AIError."""
+    if not settings.ai_enabled:
+        raise AIError("ANTHROPIC_API_KEY가 설정되지 않았어요.")
+    msg = _create(max_tokens=5, messages=[{"role": "user", "content": "ping"}])
+    return f"연결 정상 · 모델 {getattr(msg, 'model', settings.claude_model)}"
 
 
 def match_name(name: str, roster: dict[str, int]) -> int | None:
@@ -109,17 +140,13 @@ def organize_prayers(raw: str, roster: dict[str, int]) -> tuple[list[OrganizedEn
         return _organize_locally(raw, roster), False
 
     names = ", ".join(roster) or "(명단 없음)"
-    try:
-        msg = _client().messages.create(
-            model=settings.claude_model,
-            max_tokens=4000,
-            system=ORGANIZE_SYSTEM,
-            tools=[ORGANIZE_TOOL],
-            tool_choice={"type": "tool", "name": "save_prayer_requests"},
-            messages=[{"role": "user", "content": f"순원 명단: {names}\n\n<메모>\n{raw}\n</메모>"}],
-        )
-    except anthropic.APIError as err:
-        raise AIError(_explain(err)) from err
+    msg = _create(
+        max_tokens=4000,
+        system=ORGANIZE_SYSTEM,
+        tools=[ORGANIZE_TOOL],
+        tool_choice={"type": "tool", "name": "save_prayer_requests"},
+        messages=[{"role": "user", "content": f"순원 명단: {names}\n\n<메모>\n{raw}\n</메모>"}],
+    )
 
     entries: list[OrganizedEntry] = []
     for block in msg.content:
@@ -182,15 +209,11 @@ def summarize_prayers(day_label: str, groups: list[tuple[str, list[tuple[str, st
     if not body_parts:
         raise AIError("이 날짜에 저장된 기도제목이 아직 없어요.")
     body = "\n\n".join(body_parts)[:60000]
-    try:
-        msg = _client().messages.create(
-            model=settings.claude_model,
-            max_tokens=2500,
-            system=SUMMARY_SYSTEM,
-            messages=[{"role": "user", "content": f"{day_label} 기도제목입니다.\n\n{body}"}],
-        )
-    except anthropic.APIError as err:
-        raise AIError(_explain(err)) from err
+    msg = _create(
+        max_tokens=2500,
+        system=SUMMARY_SYSTEM,
+        messages=[{"role": "user", "content": f"{day_label} 기도제목입니다.\n\n{body}"}],
+    )
     text = "".join(b.text for b in msg.content if b.type == "text").strip()
     if not text:
         raise AIError("요약 결과가 비어 있어요. 다시 시도해 주세요.")

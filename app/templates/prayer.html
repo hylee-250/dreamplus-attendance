@@ -111,9 +111,12 @@
       body.append("raw", raw);
       body.append("day", {{ day.isoformat() | tojson }});
       if (cellParam) body.append("cell", cellParam);
-      const res = await fetch("/prayer/organize", { method: "POST", body });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "정리하지 못했어요. 잠시 후 다시 시도해 주세요.");
+      const res = await fetch("/prayer/organize", { method: "POST", body, signal: AbortSignal.timeout(120000) })
+        .catch((e) => { throw new Error(e.name === "TimeoutError" ? "응답이 2분 넘게 없어서 멈췄어요. 메모를 나눠서 다시 시도해 주세요." : "인터넷 연결을 확인해 주세요."); });
+      if (res.redirected && res.url.includes("/login")) throw new Error("로그인이 풀렸어요. 새로고침 후 다시 들어와 주세요.");
+      const data = await res.json().catch(() => null);
+      if (!data) throw new Error(`서버 응답을 읽지 못했어요 (HTTP ${res.status}). 잠시 후 다시 시도해 주세요.`);
+      if (data.error) throw new Error(data.error);
       const unmatched = [];
       let filled = 0;
       for (const e of data.entries) {

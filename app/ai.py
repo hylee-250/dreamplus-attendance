@@ -1,5 +1,6 @@
 """Claude API 연동. 키가 없으면 규칙 기반으로 간단히 나눠 주는 대체 모드로 동작합니다."""
 
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -22,7 +23,8 @@ ORGANIZE_SYSTEM = """당신은 교회 대학청년부 순장을 돕는 비서입
 - 말투는 "~하도록", "~을 위해", "~할 수 있도록"처럼 기도제목에 쓰는 담백한 명사형 어미로 통일합니다.
 - 본인이 말한 내용과 의도만 담고, 없는 내용·신앙적 해석·조언을 덧붙이지 마세요. 민감한 내용도 순화하거나 빼지 말고 그대로 정리합니다.
 - 기도제목이 없는 사람은 결과에 넣지 마세요.
-반드시 save_prayer_requests 도구로 결과를 제출하세요."""
+반드시 save_prayer_requests 도구로 결과를 제출하세요. 도구를 쓸 수 없으면 다른 말 없이
+{"entries": [{"name": "이름", "prayer": "- 제목"}]} 형식의 JSON만 답하세요."""
 
 ORGANIZE_TOOL = {
     "name": "save_prayer_requests",
@@ -95,8 +97,10 @@ def _explain(err: Exception) -> str:
         return f"이 API 키로는 Claude를 쓸 권한이 없어요. ({detail})"
     if status == 429:
         return "요청이 몰려 잠시 막혔어요. 조금 뒤에 다시 눌러 주세요."
-    if status == 404 or "model" in text:
+    if status == 404 or (status == 400 and "model:" in text):
         return f"모델 '{settings.claude_model}'을 쓸 수 없어요. CLAUDE_MODEL 값을 확인해 주세요. ({detail})"
+    if status == 400:
+        return f"Claude가 요청을 거부했어요. 개발자에게 아래 내용을 전달해 주세요. ({detail})"
     if status and status >= 500:
         return "Claude 서버가 잠시 불안정해요. 조금 뒤에 다시 눌러 주세요."
     return f"Claude API 호출에 실패했어요. ({type(err).__name__} {status or ''}: {detail})"
@@ -140,25 +144,43 @@ def organize_prayers(raw: str, roster: dict[str, int]) -> tuple[list[OrganizedEn
         return _organize_locally(raw, roster), False
 
     names = ", ".join(roster) or "(명단 없음)"
+    # Newer models reject a forced tool_choice, so the prompt asks for the tool and JSON text is the fallback.
     msg = _create(
         max_tokens=4000,
         system=ORGANIZE_SYSTEM,
         tools=[ORGANIZE_TOOL],
-        tool_choice={"type": "tool", "name": "save_prayer_requests"},
         messages=[{"role": "user", "content": f"순원 명단: {names}\n\n<메모>\n{raw}\n</메모>"}],
     )
 
-    entries: list[OrganizedEntry] = []
+    items: list = []
     for block in msg.content:
         if block.type == "tool_use":
-            for item in block.input.get("entries", []):
-                name = str(item.get("name", "")).strip()[:20]
-                prayer = str(item.get("prayer", "")).strip()
-                if name and prayer:
-                    entries.append(OrganizedEntry(name, prayer, match_name(name, roster)))
+            items.extend((block.input or {}).get("entries", []))
+    if not items:
+        text = "".join(getattr(b, "text", "") for b in msg.content if b.type == "text")
+        items = _entries_from_text(text)
+    entries: list[OrganizedEntry] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name", "")).strip()[:20]
+        prayer = str(item.get("prayer", "")).strip()
+        if name and prayer:
+            entries.append(OrganizedEntry(name, prayer, match_name(name, roster)))
     if not entries:
         raise AIError("기도제목을 찾지 못했어요. 이름과 내용을 함께 적어 주세요.")
     return entries, True
+
+
+def _entries_from_text(text: str) -> list:
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end <= start:
+        return []
+    try:
+        data = json.loads(text[start : end + 1])
+    except json.JSONDecodeError:
+        return []
+    return data.get("entries", []) if isinstance(data, dict) else []
 
 
 def _organize_locally(raw: str, roster: dict[str, int]) -> list[OrganizedEntry]:

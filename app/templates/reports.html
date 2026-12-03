@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}{{ cell.name }} 순보고서{% endblock %}
+{% block content %}
+{% set cq = ("&cell=" ~ cell.id) if role == "admin" else "" %}
+<div class="flex flex-wrap items-end justify-between gap-3">
+  <div>
+    <p class="text-xs font-bold tracking-widest text-gold-600">순보고서 · 한 달에 한 번</p>
+    {% if role == "admin" %}
+    <form method="get" action="/reports" class="mt-1">
+      <select name="cell" onchange="this.form.submit()" class="rounded-xl border-0 bg-transparent p-0 pr-8 text-2xl font-extrabold tracking-tight focus:ring-0">
+        {% for c in cells %}<option value="{{ c.id }}" {{ 'selected' if c.id == cell.id }}>{{ c.name }}</option>{% endfor %}
+      </select>
+    </form>
+    {% else %}
+    <h1 class="mt-1 text-2xl font-extrabold tracking-tight">{{ cell.name }}</h1>
+    {% endif %}
+  </div>
+  {% if role == "admin" %}<a href="/admin/reports" class="btn-ghost">모든 순 보고서 보기</a>{% endif %}
+</div>
+
+{% if saved %}
+<div class="mt-4 flex items-center gap-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800 ring-1 ring-emerald-200">
+  <svg class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+  {{ saved[5:]|int }}월 순보고서를 저장했어요. 다락방장 화면에도 바로 보여요.
+</div>
+{% endif %}
+
+<section class="mt-4 flex flex-wrap items-center gap-4 rounded-2xl p-4 sm:p-5 {{ 'bg-white ring-1 ring-cream-200' if this_written else 'bg-bark-800 text-cream-50' }}">
+  <div class="min-w-0 flex-1">
+    <p class="text-lg font-extrabold">{{ this_month | month }} 순보고서</p>
+    {% if this_written %}
+    <p class="mt-0.5 flex items-center gap-2 text-sm font-semibold text-emerald-700"><span class="h-2 w-2 rounded-full bg-emerald-500"></span>작성 완료{% if this_report %} · {{ this_report.updated_at | time }}{% endif %}</p>
+    {% else %}
+    <p class="mt-0.5 text-sm text-cream-200">아직 쓰지 않았어요. 순 상황과 순원들 근황을 남겨 두면 순의 기록이 돼요.</p>
+    {% endif %}
+  </div>
+  <a href="/reports/write?month={{ this_month.isoformat()[:7] }}{{ cq }}" class="{{ 'btn-ghost' if this_written else 'btn-primary bg-gold-500 hover:bg-gold-600' }}">{{ "고치기" if this_written else "보고서 쓰기" }}</a>
+</section>
+
+<div class="mt-5 grid gap-5 lg:grid-cols-[1fr_300px]">
+  <div class="space-y-3">
+    <h2 class="px-1 text-sm font-bold text-bark-600">지난 보고서</h2>
+    {% for m, r, notes in history %}
+    <details class="card group" {{ 'open' if loop.first }}>
+      <summary class="flex cursor-pointer list-none items-center gap-3 p-4 sm:px-5">
+        <span class="flex-1">
+          <span class="block font-bold">{{ m | month }}</span>
+          <span class="block text-xs text-bark-500">{% if r %}{{ r.updated_at | time }} 저장{% endif %}{% if notes %} · 순원 근황 {{ notes|length }}명{% endif %}</span>
+        </span>
+        <svg class="h-5 w-5 text-bark-500 transition group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+      </summary>
+      <div class="border-t border-cream-200 p-4 sm:px-5">
+        {% with report=r %}{% include "partials/monthly_report.html" %}{% endwith %}
+        <textarea id="text-{{ m.isoformat() }}" class="hidden" readonly>{{ report_text(cell.name, m, r, notes) }}</textarea>
+        <div class="mt-4 flex gap-2">
+          <a href="/reports/write?month={{ m.isoformat()[:7] }}{{ cq }}" class="btn-ghost">고치기</a>
+          <button type="button" class="btn-ghost" data-copy="text-{{ m.isoformat() }}">카톡용 텍스트 복사</button>
+        </div>
+      </div>
+    </details>
+    {% else %}
+    <div class="card p-6 text-center">
+      <p class="font-bold">아직 쌓인 순보고서가 없어요</p>
+      <p class="mt-1 text-sm text-bark-600">한 달에 한 번 쓰면 여기에 달마다 쌓이고, 순원별로 어떻게 지냈는지 따라가 볼 수 있어요.</p>
+    </div>
+    {% endfor %}
+  </div>
+
+  <aside class="space-y-4">
+    <section class="card p-4 sm:p-5">
+      <h2 class="font-bold">순원별 기록</h2>
+      <p class="mt-1 text-xs text-bark-500">이름을 누르면 달마다 출석과 근황이 어떻게 바뀌었는지 볼 수 있어요.</p>
+      <div class="mt-3 flex flex-wrap gap-1.5">
+        {% for m in members %}
+        <a href="/reports/member/{{ m.id }}" class="rounded-full bg-cream-100 px-3 py-1.5 text-sm font-semibold text-bark-800 ring-1 ring-cream-200 hover:bg-gold-100">{{ m.name }}</a>
+        {% else %}
+        <p class="text-sm text-bark-500">명단에 순원이 없어요.</p>
+        {% endfor %}
+      </div>
+    </section>
+    <form method="get" action="/reports/write" class="card p-4 sm:p-5">
+      {% if role == "admin" %}<input type="hidden" name="cell" value="{{ cell.id }}">{% endif %}
+      <h2 class="font-bold">다른 달 보고서</h2>
+      <p class="mt-1 text-xs text-bark-500">지난달 보고서를 늦게 쓰거나 고칠 때 골라 주세요.</p>
+      <div class="mt-3 flex gap-2">
+        <input type="month" name="month" value="{{ this_month.isoformat()[:7] }}" max="{{ this_month.isoformat()[:7] }}" class="field">
+        <button class="btn-dark shrink-0">열기</button>
+      </div>
+    </form>
+  </aside>
+</div>
+{% endblock %}

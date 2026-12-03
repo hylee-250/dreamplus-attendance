@@ -1,0 +1,29 @@
+{# expects: report (MonthlyReport | None), notes (list of (Member, text)), sections #}
+{% set ns = namespace(any=false) %}
+<div class="space-y-4">
+  {% for key, label, question, example in sections %}
+  {% set body = (report[key] if report else "") or "" %}
+  {% if body.strip() %}
+  {% set ns.any = true %}
+  <div>
+    <h3 class="text-xs font-bold tracking-wide text-gold-600">{{ label }}</h3>
+    <p class="mt-1 whitespace-pre-line text-[15px] leading-relaxed text-bark-900">{{ body.strip() }}</p>
+  </div>
+  {% endif %}
+  {% endfor %}
+  {% if notes %}
+  {% set ns.any = true %}
+  <div>
+    <h3 class="text-xs font-bold tracking-wide text-gold-600">순원별 근황</h3>
+    <ul class="mt-1.5 space-y-1.5">
+      {% for m, text in notes %}
+      <li class="flex gap-2 text-[15px] leading-relaxed">
+        <a href="/reports/member/{{ m.id }}" class="shrink-0 font-bold text-bark-800 underline decoration-cream-300 underline-offset-4 hover:decoration-gold-500">{{ m.name }}</a>
+        <span class="text-bark-700">{{ text }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  {% if not ns.any %}<p class="text-sm text-bark-500">적힌 내용이 없어요.</p>{% endif %}
+</div>

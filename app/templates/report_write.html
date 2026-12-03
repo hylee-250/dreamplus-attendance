@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}{{ cell.name }} {{ month | month }} 순보고서{% endblock %}
+{% block content %}
+{% set cq = ("&cell=" ~ cell.id) if role == "admin" else "" %}
+<a href="/reports{{ ('?cell=' ~ cell.id) if role == 'admin' }}" class="inline-flex items-center gap-1 text-sm font-semibold text-bark-600 hover:text-bark-900">
+  <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+  {{ cell.name }} 보고서 목록
+</a>
+<div class="mt-2 flex flex-wrap items-end justify-between gap-3">
+  <div>
+    <p class="text-xs font-bold tracking-widest text-gold-600">{{ cell.name }} 순보고서</p>
+    <h1 class="mt-1 text-2xl font-extrabold tracking-tight">{{ month | month }}</h1>
+  </div>
+  <div class="flex items-center gap-1.5">
+    <a href="/reports/write?month={{ prev_month.isoformat()[:7] }}{{ cq }}" class="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-bark-700 shadow-sm ring-1 ring-cream-200 hover:bg-cream-50" aria-label="이전 달">
+      <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+    </a>
+    {% if not is_this_month %}
+    <a href="/reports/write?month={{ next_month.isoformat()[:7] }}{{ cq }}" class="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-bark-700 shadow-sm ring-1 ring-cream-200 hover:bg-cream-50" aria-label="다음 달">
+      <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+    </a>
+    {% endif %}
+  </div>
+</div>
+
+<p class="mt-4 rounded-2xl bg-gold-100/70 px-4 py-3 text-sm leading-relaxed text-bark-800">
+  질문은 참고용이에요. 편하게 쓰고, 쓸 게 없는 칸은 비워 두세요.
+  {% if report %}<span class="text-bark-600">· 마지막 저장 {{ report.updated_at | time }}</span>{% endif %}
+</p>
+
+<form method="post" action="/reports/save" class="mt-4 grid gap-4 lg:grid-cols-[1fr_340px]">
+  <input type="hidden" name="month" value="{{ month.isoformat()[:7] }}">
+  {% if role == "admin" %}<input type="hidden" name="cell" value="{{ cell.id }}">{% endif %}
+
+  <div class="space-y-3">
+    {% for key, label, question, example in sections %}
+    <section class="card p-4 sm:p-5">
+      <label for="f-{{ key }}" class="block font-bold">{{ label }}</label>
+      <p class="mt-0.5 text-xs text-bark-500">{{ question }}</p>
+      <textarea id="f-{{ key }}" name="{{ key }}" rows="3" maxlength="{{ section_max }}" class="field autogrow mt-2.5 text-[15px] leading-relaxed" placeholder="{{ example }}">{{ report[key] if report else "" }}</textarea>
+    </section>
+    {% endfor %}
+  </div>
+
+  <aside class="space-y-3 lg:sticky lg:top-20 lg:self-start">
+    <section class="card p-4 sm:p-5">
+      <div class="flex items-baseline justify-between gap-2">
+        <h2 class="font-bold">순원별 한 줄 근황</h2>
+        <span class="text-xs text-bark-500">선택</span>
+      </div>
+      <p class="mt-1 text-xs text-bark-500">
+        {% if meeting_days %}이달 순모임 {{ meeting_days|length }}번 ({% for d in meeting_days %}{{ d.month }}/{{ d.day }}{{ ", " if not loop.last }}{% endfor %}) · 출석 횟수는 자동으로 붙어요.
+        {% else %}이달은 아직 출석 체크한 순모임이 없어요.{% endif %}
+      </p>
+      <ul class="mt-3 space-y-2.5">
+        {% for m in members %}
+        <li>
+          <div class="flex items-center justify-between gap-2">
+            <label for="n-{{ m.id }}" class="text-sm font-bold">{{ m.name }}{% if m.is_newcomer %} <span class="newcomer-tag ml-1 align-middle">새가족</span>{% endif %}</label>
+            {% if meeting_days %}
+            {% set c = counts[m.id] %}
+            <span class="rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums {{ 'bg-gold-100 text-bark-800' if c else 'bg-cream-100 text-bark-500' }}">{{ c }}/{{ meeting_days|length }}회</span>
+            {% endif %}
+          </div>
+          <input id="n-{{ m.id }}" name="note_{{ m.id }}" maxlength="{{ note_max }}" value="{{ notes[m.id].note if m.id in notes else '' }}" class="field mt-1 py-2 text-[15px]" placeholder="{{ '예) 시험 끝나고 다시 순모임에 나오기 시작했어요' if loop.first else '' }}">
+        </li>
+        {% else %}
+        <li class="text-sm text-bark-500">이 달 명단에 순원이 없어요.</li>
+        {% endfor %}
+      </ul>
+    </section>
+    <button class="btn-primary w-full py-3.5 text-base">{{ "보고서 고쳐서 저장" if report else "보고서 저장" }}</button>
+  </aside>
+</form>
+{% endblock %}

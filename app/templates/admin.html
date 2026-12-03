@@ -44,6 +44,7 @@
     <span class="when-idle">이미지로 저장</span><span class="when-busy hidden">만드는 중…</span>
   </button>
   <a href="/admin/prayers?day={{ day.isoformat() }}" class="btn-ghost">이날 기도제목 보기</a>
+  <a href="/admin/reports" class="btn-ghost">순보고서 모아보기</a>
   {% set missing = report.rows | rejectattr("reported_at") | list %}
   {% if missing %}
   <p class="w-full text-sm text-bark-600 sm:ml-auto sm:w-auto">

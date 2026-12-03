@@ -95,3 +95,35 @@ class DayInfo(Base):
     footer_note: Mapped[str] = mapped_column(Text, default="")
     prayer_summary: Mapped[str] = mapped_column(Text, default="")
     summary_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MonthlyReport(Base):
+    """한 달에 한 번 쓰는 순보고서. month는 그 달 1일."""
+
+    __tablename__ = "monthly_report"
+    __table_args__ = (UniqueConstraint("cell_id", "month", name="uq_monthly_report_cell_month"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    cell_id: Mapped[int] = mapped_column(ForeignKey("cell.id"), index=True)
+    month: Mapped[date] = mapped_column(Date, index=True)
+    situation: Mapped[str] = mapped_column(Text, default="")
+    prayer: Mapped[str] = mapped_column(Text, default="")
+    newcomers: Mapped[str] = mapped_column(Text, default="")
+    struggles: Mapped[str] = mapped_column(Text, default="")
+    intercession: Mapped[str] = mapped_column(Text, default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class MemberMonthNote(Base):
+    """순보고서에 함께 적는 순원별 한 줄 근황."""
+
+    __tablename__ = "member_month_note"
+    __table_args__ = (UniqueConstraint("member_id", "month", name="uq_member_month_note"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("member.id"), index=True)
+    cell_id: Mapped[int] = mapped_column(ForeignKey("cell.id"), index=True)
+    month: Mapped[date] = mapped_column(Date, index=True)
+    note: Mapped[str] = mapped_column(Text)

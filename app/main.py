@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai
+from . import ai, reports
 from .config import settings
 from .db import SessionLocal, get_session, init_db
 from .models import Attendance, AttendanceNote, Cell, CellReport, DayInfo, Member, PrayerRequest, utcnow
@@ -82,7 +82,8 @@ def fmt_time(dt) -> str:
 
 templates.env.filters["day"] = fmt_day
 templates.env.filters["time"] = fmt_time
-templates.env.globals.update(settings=settings, timedelta=timedelta)
+templates.env.filters["month"] = reports.fmt_month
+templates.env.globals.update(settings=settings, timedelta=timedelta, report_text=reports.report_as_text)
 
 
 class _AIBudget:
@@ -311,7 +312,16 @@ def check_page(
     if day is None and the_cell.started_on and the_cell.started_on > the_day:
         the_day = the_cell.started_on
     ctx = check_context(session, the_cell, the_day)
-    return render(request, "check.html", nav="check", cells=cell_choices(session, the_day, the_cell), **ctx)
+    this_month = reports.month_start(today_kst())
+    return render(
+        request,
+        "check.html",
+        nav="check",
+        cells=cell_choices(session, the_day, the_cell),
+        this_month=this_month,
+        month_report=reports.report_for(session, the_cell.id, this_month),
+        **ctx,
+    )
 
 
 @app.post("/check/toggle", response_class=HTMLResponse)
@@ -543,6 +553,103 @@ async def prayer_save(request: Request, session: Session = Depends(get_session))
     )
 
 
+# ---------- 순보고서 (한 달에 한 번) ----------
+
+
+def cell_param(request: Request, cell: Cell) -> int | None:
+    return cell.id if current_role(request) == "admin" else None
+
+
+@app.get("/reports", response_class=HTMLResponse)
+def reports_page(request: Request, cell: int | None = None, session: Session = Depends(get_session)):
+    the_cell = resolve_cell(request, session, cell)
+    this_month = reports.month_start(today_kst())
+    by_month = {r.month: r for r in reports.cell_history(session, the_cell.id)}
+    notes = reports.notes_by_month(session, the_cell.id)
+    history = [(m, by_month.get(m), notes.get(m, [])) for m in sorted(set(by_month) | set(notes), reverse=True)]
+    return render(
+        request,
+        "reports.html",
+        nav="reports",
+        cell=the_cell,
+        cells=cell_choices(session, today_kst(), the_cell),
+        history=history,
+        this_written=this_month in by_month or this_month in notes,
+        this_month=this_month,
+        this_report=reports.report_for(session, the_cell.id, this_month),
+        members=reports.month_members(session, the_cell, this_month),
+        sections=reports.SECTIONS,
+        saved=request.query_params.get("saved"),
+    )
+
+
+@app.get("/reports/write", response_class=HTMLResponse)
+def report_write(
+    request: Request, month: str | None = None, cell: int | None = None, session: Session = Depends(get_session)
+):
+    the_cell = resolve_cell(request, session, cell)
+    the_month = min(reports.parse_month(month), reports.month_start(today_kst()))
+    members = reports.month_members(session, the_cell, the_month)
+    notes = reports.member_notes(session, the_cell.id, the_month)
+    members += [m for mid in notes if (m := session.get(Member, mid)) and m not in members]
+    days = reports.meeting_days(session, the_cell.id, the_month)
+    counts = reports.attendance_counts(
+        session, [m.id for m in members], the_month, reports.next_month(the_month)
+    )
+    return render(
+        request,
+        "report_write.html",
+        nav="reports",
+        cell=the_cell,
+        month=the_month,
+        prev_month=reports.prev_month(the_month),
+        next_month=reports.next_month(the_month),
+        is_this_month=the_month == reports.month_start(today_kst()),
+        report=reports.report_for(session, the_cell.id, the_month),
+        sections=reports.SECTIONS,
+        members=members,
+        notes=notes,
+        meeting_days=days,
+        counts={m.id: counts.get((m.id, the_month), 0) for m in members},
+        section_max=reports.SECTION_MAX,
+        note_max=reports.MEMBER_NOTE_MAX,
+    )
+
+
+@app.post("/reports/save")
+async def report_save(request: Request, session: Session = Depends(get_session)):
+    form = await request.form()
+    raw_cell = str(form.get("cell") or "")
+    the_cell = resolve_cell(request, session, int(raw_cell) if raw_cell.isdigit() else None)
+    the_month = min(reports.parse_month(str(form.get("month") or "")), reports.month_start(today_kst()))
+    sections = {key: str(form.get(key) or "") for key in reports.SECTION_KEYS}
+    notes = {}
+    for key, value in form.items():
+        if key.startswith("note_") and key.removeprefix("note_").isdigit():
+            notes[int(key.removeprefix("note_"))] = str(value)
+    reports.save_report(session, the_cell, the_month, sections, notes)
+    return back("/reports", cell=cell_param(request, the_cell), saved=the_month.isoformat()[:7])
+
+
+@app.get("/reports/member/{member_id}", response_class=HTMLResponse)
+def member_history(request: Request, member_id: int, session: Session = Depends(get_session)):
+    member = session.get(Member, member_id)
+    if member is None:
+        raise HTTPException(status_code=404, detail="순원을 찾을 수 없어요.")
+    the_cell = resolve_cell(request, session, member.cell_id)
+    check_member(session, the_cell, member_id)
+    timeline = reports.member_timeline(session, member)
+    return render(
+        request,
+        "member_history.html",
+        nav="reports",
+        cell=the_cell,
+        member=member,
+        timeline=timeline,
+        merged=len(reports.same_person(session, member)) > 1,
+    )
+
+
 # ---------- 다락방장 ----------
 
 
@@ -645,6 +752,29 @@ def admin_prayer_summary(
     session.merge(info)
     session.commit()
     return back("/admin/prayers", day=the_day.isoformat())
+
+
+@app.get("/admin/reports", response_class=HTMLResponse)
+def admin_reports(
+    request: Request,
+    month: str | None = None,
+    _: str = Depends(require_admin),
+    session: Session = Depends(get_session),
+):
+    the_month = min(reports.parse_month(month), reports.month_start(today_kst()))
+    rows = reports.month_overview(session, the_month)
+    return render(
+        request,
+        "admin_reports.html",
+        nav="admin_reports",
+        month=the_month,
+        prev_month=reports.prev_month(the_month),
+        next_month=reports.next_month(the_month),
+        is_this_month=the_month == reports.month_start(today_kst()),
+        rows=rows,
+        written=sum(1 for r in rows if r.report),
+        sections=reports.SECTIONS,
+    )
 
 
 # ---------- 다락방장: 명단 관리 ----------

@@ -34,6 +34,7 @@ class Settings:
     # Without SECRET_KEY, sessions survive only until the next restart.
     secret_key: str = field(default_factory=lambda: _env("SECRET_KEY") or secrets.token_urlsafe(32))
     anthropic_api_key: str = field(default_factory=lambda: _env("ANTHROPIC_API_KEY").strip("\"'"))
+    auth_grace_minutes: int = field(default_factory=lambda: int(_env("AUTH_GRACE_MINUTES") or 30))
     claude_model: str = field(default_factory=lambda: _env("CLAUDE_MODEL") or "claude-sonnet-5-5")
 
     @property

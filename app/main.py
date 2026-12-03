@@ -1,4 +1,5 @@
 import hmac
+import math
 import json
 import time
 from collections import deque
@@ -131,7 +132,7 @@ def resolve_cell(request: Request, session: Session, cell_id: int | None, day: d
         cell_id = request.session.get("cell_id")
     cell = session.get(Cell, cell_id) if cell_id else None
     if role == "leader" and (cell is None or not cell_is_current(cell)):
-        request.session.clear()
+        start_session(request, None)
         raise HTTPException(status_code=303, headers={"Location": "/login?error=cell"})
     if cell is None:
         cells = cells_on(session, day or default_day()) or current_cells(session)
@@ -197,10 +198,35 @@ def index(request: Request):
     return RedirectResponse("/login", status_code=303)
 
 
+def code_grace(request: Request) -> tuple[str | None, int]:
+    """입장 코드를 넣은 지 AUTH_GRACE_MINUTES 안이면 (코드 등급, 남은 분)."""
+    auth = request.session.get("auth") or {}
+    left = settings.auth_grace_minutes * 60 - (time.time() - float(auth.get("at", 0)))
+    if auth.get("level") in ("leader", "admin") and left > 0:
+        return auth["level"], max(1, math.ceil(left / 60))
+    return None, 0
+
+
+def start_session(request: Request, level: str | None, **values) -> None:
+    """역할을 바꿔도 코드 유예 시간은 유지합니다. level이 있으면 방금 코드를 넣은 것."""
+    auth = {"level": level, "at": time.time()} if level else request.session.get("auth")
+    request.session.clear()
+    if auth:
+        request.session["auth"] = auth
+    request.session.update(values)
+
+
 @app.get("/login", response_class=HTMLResponse)
 def login_page(request: Request, session: Session = Depends(get_session)):
+    grace_level, grace_left = code_grace(request)
     return render(
-        request, "login.html", cells=current_cells(session), today=today_kst(), error=request.query_params.get("error")
+        request,
+        "login.html",
+        cells=current_cells(session),
+        today=today_kst(),
+        error=request.query_params.get("error"),
+        grace_level=grace_level,
+        grace_left=grace_left,
     )
 
 
@@ -213,29 +239,35 @@ def login(
     session: Session = Depends(get_session),
 ):
     code = code.strip()
+    grace_level, _ = code_grace(request)
+    is_admin_code = bool(code) and hmac.compare_digest(code, settings.effective_admin_code)
+    is_leader_code = bool(code) and hmac.compare_digest(code, settings.effective_leader_code)
     if role == "admin":
-        if not hmac.compare_digest(code, settings.effective_admin_code):
+        if is_admin_code:
+            level = "admin"
+        elif not code and grace_level == "admin":
+            level = None
+        else:
             return back("/login", error="code", tab="admin")
-        request.session.clear()
-        request.session["role"] = "admin"
+        start_session(request, level, role="admin")
         return RedirectResponse("/admin", status_code=303)
 
-    accepted = hmac.compare_digest(code, settings.effective_leader_code) or hmac.compare_digest(
-        code, settings.effective_admin_code
-    )
-    if not accepted:
+    if is_admin_code or is_leader_code:
+        level = "admin" if is_admin_code else "leader"
+    elif not code and grace_level:
+        level = None
+    else:
         return back("/login", error="code")
     cell = session.get(Cell, cell_id) if cell_id else None
     if cell is None or not cell_is_current(cell):
         return back("/login", error="cell")
-    request.session.clear()
-    request.session.update(role="leader", cell_id=cell.id)
+    start_session(request, level, role="leader", cell_id=cell.id)
     return RedirectResponse("/check", status_code=303)
 
 
 @app.get("/logout")
 def logout(request: Request):
-    request.session.clear()
+    start_session(request, None)
     return RedirectResponse("/login", status_code=303)
 
 

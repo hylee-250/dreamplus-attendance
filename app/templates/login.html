@@ -33,7 +33,12 @@
       {% endfor %}
     </div>
     <label class="mt-5 block text-sm font-bold text-bark-700" for="leader-code">순장 입장 코드</label>
+    {% if grace_level %}
+    <p class="mt-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">코드 확인됨 · {{ grace_left }}분 동안은 다시 넣지 않아도 돼요</p>
+    <input id="leader-code" name="code" type="password" inputmode="numeric" autocomplete="current-password" class="field mt-2" placeholder="비워 두고 순만 고르면 돼요">
+    {% else %}
     <input id="leader-code" name="code" type="password" inputmode="numeric" autocomplete="current-password" required class="field mt-2" placeholder="다락방장에게 받은 코드">
+    {% endif %}
     <button class="btn-primary mt-4 w-full">출석 체크하러 가기</button>
     <p class="mt-3 text-center text-xs text-bark-500">한 번 들어오면 이 기기에서 계속 기억돼요.</p>
     {% else %}
@@ -47,7 +52,12 @@
   <form method="post" action="/login" data-panel="admin" class="login-panel mt-5 {{ 'hidden' if tab != 'admin' }}">
     <input type="hidden" name="role" value="admin">
     <label class="block text-sm font-bold text-bark-700" for="admin-code">다락방장 코드</label>
+    {% if grace_level == "admin" %}
+    <p class="mt-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">코드 확인됨 · {{ grace_left }}분 동안은 다시 넣지 않아도 돼요</p>
+    <input id="admin-code" name="code" type="password" autocomplete="current-password" class="field mt-2" placeholder="비워 두고 눌러도 돼요">
+    {% else %}
     <input id="admin-code" name="code" type="password" autocomplete="current-password" required class="field mt-2" placeholder="다락방장 코드">
+    {% endif %}
     <button class="btn-primary mt-4 w-full">출석 현황 보기</button>
   </form>
 

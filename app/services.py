@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
@@ -46,25 +47,54 @@ def to_kst(dt: datetime) -> datetime:
     return dt.astimezone(KST)
 
 
+_INVISIBLE = re.compile(r"[\u200b-\u200f\u2060\ufeff]")
+_ANNOTATION = re.compile(r"[(\[（][^)\]）]*[)\]）]")
+ROLE_WORDS = {"순장", "부순장", "새가족", "새친구"}
+
+
+def clean_text(raw: str) -> str:
+    """카톡 복사 등에 섞이는 보이지 않는 문자와 조합형 한글을 정리합니다."""
+    return _INVISIBLE.sub("", unicodedata.normalize("NFC", raw or ""))
+
+
+def name_key(name: str) -> str:
+    """같은 사람인지 비교할 때 쓰는 이름: 공백과 '(순장)' 같은 괄호 표시를 뺍니다."""
+    return re.sub(r"\s+", "", _ANNOTATION.sub("", clean_text(name)))
+
+
+def parse_name(token: str) -> tuple[str, bool]:
+    """'박지혁(새가족)' -> ('박지혁', True). 역할 표시만 있는 토큰은 ('', False)."""
+    token = clean_text(token).strip()
+    newcomer = any(w in token for w in ("새가족", "새친구")) and bool(_ANNOTATION.search(token))
+    name = name_key(token)
+    if name in ROLE_WORDS:
+        return "", False
+    return name[:NAME_MAX], newcomer
+
+
 def split_names(raw: str) -> list[str]:
+    return [name for name, _ in split_names_with_flags(raw)]
+
+
+def split_names_with_flags(raw: str) -> list[tuple[str, bool]]:
     seen: set[str] = set()
-    names: list[str] = []
-    for name in re.split(r"[,\n、·/]+|\s{1,}", raw or ""):
-        name = name.strip()[:NAME_MAX]
+    result: list[tuple[str, bool]] = []
+    for token in re.split(r"[,\n、·/]+|\s+(?![(\[（])", clean_text(raw)):
+        name, newcomer = parse_name(token)
         if name and name not in seen:
             seen.add(name)
-            names.append(name)
-    return names
+            result.append((name, newcomer))
+    return result
 
 
 def cell_display_name(raw: str) -> tuple[str, str]:
-    """'허성혜' 또는 '허성혜순' -> ('허성혜순', '허성혜')."""
-    raw = raw.strip()[:NAME_MAX]
+    """'허성혜', '허성혜순', '허성혜 순' -> ('허성혜순', '허성혜')."""
+    raw = name_key(raw)[:NAME_MAX]
     leader = raw[:-1] if raw.endswith("순") and len(raw) > 2 else raw
     return f"{leader}순", leader
 
 
-def parse_roster(text: str) -> list[tuple[str, str, list[str]]]:
+def parse_roster(text: str) -> list[tuple[str, str, list[str], set[str]]]:
     """
     한 줄에 한 순씩:  허성혜순: 허성혜, 박지혁, 안해성
     콜론 앞은 순 이름(또는 순장 이름), 뒤는 순원 명단(쉼표·공백 구분)입니다.
@@ -78,10 +108,17 @@ def parse_roster(text: str) -> list[tuple[str, str, list[str]]]:
         if not head.strip():
             continue
         name, leader = cell_display_name(head)
-        members = split_names(tail)
+        parsed = split_names_with_flags(tail)
+        members = [n for n, _ in parsed]
+        newcomers = {n for n, flag in parsed if flag}
         if leader and leader not in members:
-            members.insert(0, leader)
-        result.append((name, leader, members))
+            # '성혜순: 허성혜, …' — the header uses the given name of someone already listed.
+            full = [n for n in members if len(leader) >= 2 and n.endswith(leader)]
+            if len(full) == 1:
+                leader = full[0]
+            else:
+                members.insert(0, leader)
+        result.append((name, leader, members, newcomers))
     return result
 
 
@@ -89,7 +126,7 @@ def import_roster(session: Session, text: str, start_day: date | None = None) ->
     """명단을 더합니다. 이름이 같은 현재 순이 있으면 거기에 없는 순원만 추가해요."""
     cells_added = members_added = 0
     next_order = (session.scalar(select(Cell.sort_order).order_by(Cell.sort_order.desc()).limit(1)) or 0) + 1
-    for name, leader, names in parse_roster(text):
+    for name, leader, names, newcomers in parse_roster(text):
         cell = session.scalar(select(Cell).where(Cell.name == name, Cell.ended_on.is_(None)))
         if cell is None:
             cell = Cell(name=name, leader=leader, sort_order=next_order, started_on=start_day)
@@ -98,6 +135,9 @@ def import_roster(session: Session, text: str, start_day: date | None = None) ->
             session.flush()
             cells_added += 1
         members_added += add_members(session, cell, names, start_day=start_day)
+        if newcomers:
+            for m in session.scalars(select(Member).where(Member.cell_id == cell.id, Member.name.in_(newcomers))):
+                m.is_newcomer = True
     session.commit()
     return cells_added, members_added
 
@@ -130,12 +170,17 @@ def add_members(
     session: Session, cell: Cell, names: list[str], newcomer: bool = False, start_day: date | None = None
 ) -> int:
     existing = {
-        m.name: m
-        for m in session.scalars(select(Member).where(Member.cell_id == cell.id).order_by(Member.id))
+        name_key(m.name): m
+        for m in session.scalars(select(Member).where(Member.cell_id == cell.id).order_by(Member.id.desc()))
     }
     order = max((m.sort_order for m in existing.values()), default=0) + 1
     added = 0
+    seen: set[str] = set()
     for name in names:
+        name = name_key(name)[:NAME_MAX]
+        if not name or name in seen:
+            continue
+        seen.add(name)
         member = existing.get(name)
         if member:
             if member.ended_on is not None:
@@ -149,6 +194,62 @@ def add_members(
         added += 1
     session.flush()
     return added
+
+
+def merge_duplicate_members(session: Session) -> int:
+    """
+    같은 순에 같은 사람이 두 번 있으면('허성혜'와 '허성혜(순장)' 등) 하나로 합칩니다.
+    출석·메모·기도제목은 남기는 쪽으로 옮기고 겹치는 날은 하나만 둡니다.
+    """
+    merged = 0
+    groups: dict[tuple[int, str], list[Member]] = {}
+    for m in session.scalars(select(Member).order_by(Member.id)):
+        groups.setdefault((m.cell_id, name_key(m.name)), []).append(m)
+    cells = {c.id: c for c in session.scalars(select(Cell))}
+    for (cell_id, key), members in list(groups.items()):
+        # A leader auto-added from a header like '성혜순' next to the listed '허성혜'.
+        cell = cells.get(cell_id)
+        if cell is None or len(members) != 1 or members[0].name != name_key(cell.leader) or len(key) < 2:
+            continue
+        full = [k for (cid, k) in groups if cid == cell_id and k != key and k.endswith(key)]
+        if len(full) == 1:
+            groups[(cell_id, full[0])].extend(groups.pop((cell_id, key)))
+            cell.leader = full[0]
+    for (_, key), members in groups.items():
+        if len(members) < 2 or not key:
+            continue
+        keep = next((m for m in members if m.name == key), min(members, key=lambda m: m.id))
+        keep.name = key
+        for dup in members:
+            if dup is keep:
+                continue
+            keep.is_newcomer = keep.is_newcomer or dup.is_newcomer
+            if dup.ended_on is None or (keep.ended_on is not None and dup.ended_on > keep.ended_on):
+                keep.ended_on = dup.ended_on
+                keep.active = keep.active or dup.active
+            if dup.started_on is None or (keep.started_on is not None and dup.started_on < keep.started_on):
+                keep.started_on = dup.started_on
+            for model in (Attendance, AttendanceNote):
+                taken = set(session.scalars(select(model.day).where(model.member_id == keep.id)))
+                for row in session.scalars(select(model).where(model.member_id == dup.id)):
+                    if row.day in taken:
+                        session.delete(row)
+                    else:
+                        row.member_id = keep.id
+            kept_prayers = {p.day: p for p in session.scalars(select(PrayerRequest).where(PrayerRequest.member_id == keep.id))}
+            for row in session.scalars(select(PrayerRequest).where(PrayerRequest.member_id == dup.id)):
+                mine = kept_prayers.get(row.day)
+                if mine is None:
+                    row.member_id = keep.id
+                else:
+                    if row.content.strip() not in mine.content:
+                        mine.content = f"{mine.content.rstrip()}\n{row.content.strip()}"
+                    session.delete(row)
+            session.flush()
+            session.delete(dup)
+            merged += 1
+    session.commit()
+    return merged
 
 
 def effective_on(model, day: date):

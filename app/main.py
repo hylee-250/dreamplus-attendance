@@ -18,7 +18,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import ai
 from .config import settings
-from .db import get_session, init_db
+from .db import SessionLocal, get_session, init_db
 from .models import Attendance, AttendanceNote, Cell, CellReport, DayInfo, Member, PrayerRequest, utcnow
 from .services import (
     NAME_MAX,
@@ -32,6 +32,7 @@ from .services import (
     default_day,
     fmt_day,
     import_roster,
+    merge_duplicate_members,
     parse_day,
     replace_roster,
     roster_as_text,
@@ -53,6 +54,8 @@ FOOTER_MAX = 600
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    with SessionLocal() as session:
+        merge_duplicate_members(session)
     yield
 
 

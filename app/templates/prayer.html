@@ -63,20 +63,7 @@
       <h2 class="font-bold">메모 붙여넣고 한 번에 정리</h2>
     </div>
     <p class="mt-2 text-sm text-bark-600">순모임 때 적은 메모나 카톡 내용을 그대로 붙여넣으세요. 순원별로 나눠서 오른쪽 칸에 채워 드려요. 저장하기 전에 확인하고 고칠 수 있어요.</p>
-    {% if settings.ai_enabled %}
-    <div class="mt-3 flex gap-2.5 rounded-xl bg-amber-50 px-3 py-2.5 text-[13px] leading-relaxed text-amber-900 ring-1 ring-amber-200" role="note">
-      <svg class="mt-0.5 h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
-      <div>
-        <p class="font-bold">주의 · AI를 사용해요</p>
-        <ul class="mt-1 list-disc space-y-0.5 pl-4">
-          <li><b>AI로 정리하기</b>를 누르면 붙여넣은 메모가 해외 AI 서비스(Anthropic Claude)로 전송돼요.</li>
-          {% if settings.ai_mask_names %}<li>명단에 있는 이름은 기호로 가려서 보내지만, 명단에 없는 사람 이름이나 학교·직장·병원 같은 내용은 그대로 전송돼요.</li>{% endif %}
-          <li>순원들에게 AI로 정리한다고 미리 알려 주시고, 원하지 않는 순원의 기도제목은 AI 정리 없이 순원별 기도제목 칸에 직접 적어 주세요.</li>
-          <li>AI가 잘못 정리할 수 있으니 저장하기 전에 꼭 확인해 주세요.</li>
-        </ul>
-      </div>
-    </div>
-    {% endif %}
+    {% with notice_action="AI로 정리하기", notice_sends="붙여넣은 메모가", notice_tip="순원들에게 AI로 정리한다고 미리 알려 주시고, 원하지 않는 순원의 기도제목은 AI 정리 없이 순원별 기도제목 칸에 직접 적어 주세요." %}{% include "partials/ai_notice.html" %}{% endwith %}
     <textarea id="raw" rows="9" maxlength="{{ raw_max }}" class="field mt-3 font-[inherit] leading-relaxed" placeholder="예)
 새봄 - 졸업 논문 잘 마무리하도록, 부모님 건강
 은결: 이번 주 면접! 떨지 않고 준비한 만큼 보여주기

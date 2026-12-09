@@ -29,6 +29,7 @@
       </select>
     </form>
 
+    {% with notice_action="AI로 리포트 만들기", notice_sends="이 순원의 기도제목·순보고서 문장·근황·출석 기록(이전 6개월 포함)이", notice_tip="리포트는 돌봄을 돕는 참고 자료예요. 순원 본인에게 그대로 보여 주거나 공유하지 말아 주세요." %}{% include "partials/ai_notice.html" %}{% endwith %}
     {% if insight_error %}
     <p class="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{{ insight_error }}</p>
     {% endif %}

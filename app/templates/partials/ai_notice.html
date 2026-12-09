@@ -1,0 +1,15 @@
+{# expects: notice_action (버튼 이름), notice_sends (무엇이 전송되는지), notice_tip (화면별 안내, 선택), notice_class (선택) #}
+{% if settings.ai_enabled %}
+<div class="{{ notice_class or 'mt-3' }} flex gap-2.5 rounded-xl bg-amber-50 px-3 py-2.5 text-[13px] leading-relaxed text-amber-900 ring-1 ring-amber-200" role="note">
+  <svg class="mt-0.5 h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+  <div>
+    <p class="font-bold">주의 · AI를 사용해요</p>
+    <ul class="mt-1 list-disc space-y-0.5 pl-4">
+      <li><b>{{ notice_action }}</b>를 누르면 {{ notice_sends }} 해외 AI 서비스(Anthropic Claude)로 전송돼요.</li>
+      {% if settings.ai_mask_names %}<li>명단에 있는 이름은 기호로 가려서 보내지만, 명단에 없는 사람 이름이나 학교·직장·병원 같은 내용은 그대로 전송돼요.</li>{% endif %}
+      {% if notice_tip %}<li>{{ notice_tip }}</li>{% endif %}
+      <li>AI가 잘못 정리하거나 없는 내용을 덧붙일 수 있으니 꼭 확인하고 참고용으로만 써 주세요.</li>
+    </ul>
+  </div>
+</div>
+{% endif %}

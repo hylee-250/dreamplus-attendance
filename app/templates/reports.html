@@ -88,6 +88,7 @@
         </select>
       </div>
       <label class="mt-2 flex items-center gap-2 text-sm text-bark-700"><input type="checkbox" id="bulk-redo" class="h-4 w-4 accent-[#a87b2b]"> 이미 만든 리포트도 다시 만들기</label>
+      {% with notice_action="리포트 만들기", notice_sends="순원마다 기도제목·순보고서 문장·근황·출석 기록이", notice_tip="리포트는 돌봄을 돕는 참고 자료예요. 순원 본인에게 그대로 보여 주거나 공유하지 말아 주세요." %}{% include "partials/ai_notice.html" %}{% endwith %}
       <button type="button" id="bulk-start" class="btn-primary mt-3 w-full" {{ 'disabled' if not settings.ai_enabled }}>
         <span class="when-idle">{{ members|length }}명 리포트 만들기</span>
         <span class="when-busy hidden">만드는 중… <span id="bulk-progress"></span></span>

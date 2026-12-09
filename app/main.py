@@ -312,14 +312,14 @@ def check_page(
     if day is None and the_cell.started_on and the_cell.started_on > the_day:
         the_day = the_cell.started_on
     ctx = check_context(session, the_cell, the_day)
-    this_month = reports.month_start(today_kst())
+    due = reports.due_month(session, the_cell.id, today_kst())
     return render(
         request,
         "check.html",
         nav="check",
         cells=cell_choices(session, the_day, the_cell),
-        this_month=this_month,
-        month_report=reports.report_for(session, the_cell.id, this_month),
+        this_month=due,
+        month_report=reports.report_for(session, the_cell.id, due),
         **ctx,
     )
 
@@ -484,9 +484,8 @@ def prayer_page(
     last_month = reports.prev_month(this_month)
     if request.query_params.get("rm"):
         report_month = min(reports.parse_month(request.query_params["rm"]), this_month)
-    elif today_kst().day <= 15 and reports.report_is_empty(reports.report_for(session, the_cell.id, last_month)):
-        # Early in the month the report that's due is usually last month's.
-        report_month = last_month
+    elif (due := reports.due_month(session, the_cell.id, today_kst())) == last_month:
+        report_month = due
     else:
         report_month = min(reports.month_start(the_day), this_month)
     report_ctx = {f"r_{k}": v for k, v in report_form_context(session, the_cell, report_month).items()}
@@ -578,6 +577,7 @@ def cell_param(request: Request, cell: Cell) -> int | None:
 def reports_page(request: Request, cell: int | None = None, session: Session = Depends(get_session)):
     the_cell = resolve_cell(request, session, cell)
     this_month = reports.month_start(today_kst())
+    due = reports.due_month(session, the_cell.id, today_kst())
     by_month = {r.month: r for r in reports.cell_history(session, the_cell.id)}
     notes = reports.notes_by_month(session, the_cell.id)
     history = [(m, by_month.get(m), notes.get(m, [])) for m in sorted(set(by_month) | set(notes), reverse=True)]
@@ -588,10 +588,13 @@ def reports_page(request: Request, cell: int | None = None, session: Session = D
         cell=the_cell,
         cells=cell_choices(session, today_kst(), the_cell),
         history=history,
-        this_written=this_month in by_month or this_month in notes,
+        month_cards=[
+            (m, by_month.get(m), m in by_month or m in notes)
+            for m in sorted({reports.prev_month(this_month), this_month}, key=lambda m: m != due)
+        ],
+        due_month=due,
         this_month=this_month,
-        this_report=reports.report_for(session, the_cell.id, this_month),
-        members=reports.month_members(session, the_cell, this_month),
+        members=reports.month_members(session, the_cell, due),
         insight_month=history[0][0] if history else this_month,
         insight_counts=reports.insight_counts(session, the_cell.id),
         insight_choices=sorted({m for m, *_ in history} | {this_month}, reverse=True),
@@ -626,7 +629,10 @@ def report_write(
     request: Request, month: str | None = None, cell: int | None = None, session: Session = Depends(get_session)
 ):
     the_cell = resolve_cell(request, session, cell)
-    the_month = min(reports.parse_month(month), reports.month_start(today_kst()))
+    if month:
+        the_month = min(reports.parse_month(month), reports.month_start(today_kst()))
+    else:
+        the_month = reports.due_month(session, the_cell.id, today_kst())
     return render(
         request,
         "report_write.html",

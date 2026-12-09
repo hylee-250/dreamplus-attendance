@@ -25,17 +25,24 @@
 </div>
 {% endif %}
 
-<section class="mt-4 flex flex-wrap items-center gap-4 rounded-2xl p-4 sm:p-5 {{ 'bg-white ring-1 ring-cream-200' if this_written else 'bg-bark-800 text-cream-50' }}">
-  <div class="min-w-0 flex-1">
-    <p class="text-lg font-extrabold">{{ this_month | month }} 순보고서</p>
-    {% if this_written %}
-    <p class="mt-0.5 flex items-center gap-2 text-sm font-semibold text-emerald-700"><span class="h-2 w-2 rounded-full bg-emerald-500"></span>작성 완료{% if this_report %} · {{ this_report.updated_at | time }}{% endif %}</p>
-    {% else %}
-    <p class="mt-0.5 text-sm text-cream-200">아직 쓰지 않았어요. 순 상황과 순원들 근황을 남겨 두면 순의 기록이 돼요.</p>
-    {% endif %}
-  </div>
-  <a href="/reports/write?month={{ this_month.isoformat()[:7] }}{{ cq }}" class="{{ 'btn-ghost' if this_written else 'btn-primary bg-gold-500 hover:bg-gold-600' }}">{{ "고치기" if this_written else "보고서 쓰기" }}</a>
-</section>
+<div class="mt-4 grid gap-3 sm:grid-cols-2">
+  {% for m, r, written in month_cards %}
+  {% set primary = loop.first and not written %}
+  <section class="flex flex-wrap items-center gap-3 rounded-2xl p-4 sm:p-5 {{ 'bg-bark-800 text-cream-50' if primary else 'bg-white ring-1 ring-cream-200' }}">
+    <div class="min-w-0 flex-1">
+      <p class="text-lg font-extrabold">{{ m | month }} 순보고서</p>
+      {% if written %}
+      <p class="mt-0.5 flex items-center gap-2 text-sm font-semibold text-emerald-700"><span class="h-2 w-2 rounded-full bg-emerald-500"></span>작성 완료{% if r %} · {{ r.updated_at | time }}{% endif %}</p>
+      {% elif m < this_month %}
+      <p class="mt-0.5 text-sm {{ 'text-cream-200' if primary else 'text-bark-500' }}">지난달 보고서예요. 이번 달 초에 정리해 두면 돼요.</p>
+      {% else %}
+      <p class="mt-0.5 text-sm {{ 'text-cream-200' if primary else 'text-bark-500' }}">이번 달 모임이 끝나면 써 주세요.</p>
+      {% endif %}
+    </div>
+    <a href="/reports/write?month={{ m.isoformat()[:7] }}{{ cq }}" class="{{ 'btn-primary bg-gold-500 hover:bg-gold-600' if primary else 'btn-ghost' }}">{{ "고치기" if written else "보고서 쓰기" }}</a>
+  </section>
+  {% endfor %}
+</div>
 
 <div class="mt-5 grid gap-5 lg:grid-cols-[1fr_300px]">
   <div class="space-y-3">
@@ -111,7 +118,7 @@
       <h2 class="font-bold">다른 달 보고서</h2>
       <p class="mt-1 text-xs text-bark-500">지난달 보고서를 늦게 쓰거나 고칠 때 골라 주세요.</p>
       <div class="mt-3 flex gap-2">
-        <input type="month" name="month" value="{{ this_month.isoformat()[:7] }}" max="{{ this_month.isoformat()[:7] }}" class="field">
+        <input type="month" name="month" value="{{ due_month.isoformat()[:7] }}" max="{{ this_month.isoformat()[:7] }}" class="field">
         <button class="btn-dark shrink-0">열기</button>
       </div>
     </form>

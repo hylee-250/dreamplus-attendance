@@ -82,6 +82,21 @@ textarea.field { resize: vertical; }
   color: #fff;
 }
 
+/* Pinned to the chip's top edge so the name keeps the full width of a narrow chip. */
+.chip-new {
+  position: absolute;
+  top: -0.5rem;
+  right: 0.5rem;
+  border-radius: 9999px;
+  background: #4a3b28;
+  padding: 0.05rem 0.4rem;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #fff;
+  box-shadow: 0 0 0 2px #fff;
+}
+
 .chip-present, .chip-absent {
   display: inline-block;
   border-radius: 9999px;

@@ -152,6 +152,15 @@ def report_is_empty(report: MonthlyReport | None) -> bool:
     return report is None or not any((getattr(report, k) or "").strip() for k in SECTION_KEYS)
 
 
+def due_month(session: Session, cell_id: int, today: date) -> date:
+    """보통 지난달 보고서를 이번 달 초에 써서, 15일까지 지난달 것이 비어 있으면 지난달을 먼저 보여 줘요."""
+    this = month_start(today)
+    last = prev_month(this)
+    if today.day <= 15 and report_is_empty(report_for(session, cell_id, last)):
+        return last
+    return this
+
+
 def month_members(session: Session, cell: Cell, month: date) -> list[Member]:
     """그 달 말일(이번 달이면 오늘) 기준 명단."""
     ref = min(next_month(month) - timedelta(days=1), today_kst())

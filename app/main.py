@@ -605,6 +605,9 @@ def report_form_context(session: Session, cell: Cell, month: date) -> dict:
         "counts": {m.id: counts.get((m.id, month), 0) for m in members},
         "section_max": reports.SECTION_MAX,
         "note_max": reports.MEMBER_NOTE_MAX,
+        "body_max": reports.BODY_MAX,
+        "body_text": reports.report_to_text(reports.report_for(session, cell.id, month)),
+        "body_placeholder": reports.REPORT_PLACEHOLDER,
     }
 
 
@@ -632,7 +635,10 @@ async def report_save(request: Request, session: Session = Depends(get_session))
     raw_cell = str(form.get("cell") or "")
     the_cell = resolve_cell(request, session, int(raw_cell) if raw_cell.isdigit() else None)
     the_month = min(reports.parse_month(str(form.get("month") or "")), reports.month_start(today_kst()))
-    sections = {key: str(form.get(key) or "") for key in reports.SECTION_KEYS}
+    if "body" in form:
+        sections = reports.parse_report_text(str(form.get("body") or "")[: reports.BODY_MAX])
+    else:
+        sections = {key: str(form.get(key) or "") for key in reports.SECTION_KEYS}
     notes = {}
     for key, value in form.items():
         if key.startswith("note_") and key.removeprefix("note_").isdigit():

@@ -65,6 +65,57 @@ SECTIONS = [
 ]
 SECTION_KEYS = [key for key, *_ in SECTIONS]
 SECTION_LABELS = {key: label for key, label, *_ in SECTIONS}
+BODY_MAX = 12000
+
+# Headers leaders actually write; longer ones first so '배정된 새가족의 상황' wins over '새가족'.
+_HEADER_WORDS = {
+    "situation": ["순 상황", "순상황", "순 분위기", "순모임 상황"],
+    "prayer": ["순 기도제목", "공동 기도제목", "기도제목", "기도 제목"],
+    "newcomers": ["배정된 새가족의 상황", "배정된 새가족 상황", "새가족의 상황", "새가족 상황", "새가족", "새친구"],
+    "struggles": ["어려움이 있는 지체", "어려움 있는 지체", "어려운 지체", "어려움"],
+    "intercession": ["중보요청", "중보 요청", "중보기도", "중보 기도"],
+    "notes": ["특이사항", "특이 사항", "기타"],
+}
+_HEADER_LIST = sorted(((w, k) for k, ws in _HEADER_WORDS.items() for w in ws), key=lambda x: -len(x[0]))
+_HEADER_ALT = "|".join(re.escape(w) for w, _ in _HEADER_LIST)
+# '- 순 상황', '1. 기도제목', '중보요청: 내용'  (no colon -> the header must be alone on its line)
+_HEADER_RE = re.compile(
+    r"^\s*(?:[-–•·*▶►■□◆◇●○※]|\d+\s*[.)]|[①-⑩])?\s*(" + _HEADER_ALT + r")\s*(?:[:：]\s*(.*))?$"
+)
+# '[순 상황] 내용', '【기도제목】'
+_BRACKET_RE = re.compile(r"^\s*[\[【<(]\s*(" + _HEADER_ALT + r")\s*[\]】>)]\s*[:：]?\s*(.*)$")
+_HEADER_KEY = dict(_HEADER_LIST)
+
+
+def parse_report_text(text: str) -> dict[str, str]:
+    """붙여넣은 보고서를 머리말('- 순 상황', '기도제목:' 등) 기준으로 항목별로 나눕니다.
+    머리말 앞에 쓴 글이나 머리말이 하나도 없는 글은 '순 상황'으로 둡니다."""
+    parts: dict[str, list[str]] = {key: [] for key in SECTION_KEYS}
+    current = "situation"
+    for line in text.replace("\r\n", "\n").split("\n"):
+        m = _HEADER_RE.match(line) or _BRACKET_RE.match(line)
+        if m:
+            current = _HEADER_KEY[m.group(1)]
+            rest = (m.group(2) or "").strip()
+            if rest:
+                parts[current].append(rest)
+            continue
+        parts[current].append(line.rstrip())
+    out = {}
+    for key, lines in parts.items():
+        body = "\n".join(lines).strip()
+        out[key] = re.sub(r"\n{3,}", "\n\n", body)[:SECTION_MAX]
+    return out
+
+
+def report_to_text(report: MonthlyReport | None) -> str:
+    if report is None:
+        return ""
+    blocks = [f"- {label}\n{(getattr(report, key) or '').strip()}" for key, label, *_ in SECTIONS if (getattr(report, key) or "").strip()]
+    return "\n\n".join(blocks)
+
+
+REPORT_PLACEHOLDER = "\n\n".join(f"- {label}\n{example}" for _, label, _, example in SECTIONS)
 
 
 def month_start(d: date) -> date:

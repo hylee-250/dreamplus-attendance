@@ -29,7 +29,7 @@
   <form method="post" action="/admin/ai-check" class="mt-3 flex flex-wrap items-center gap-2 text-xs text-bark-500"
     onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='확인하는 중…'">
     <input type="hidden" name="day" value="{{ day.isoformat() }}">
-    <span>모델 {{ settings.claude_model }} · API 키 {{ "설정됨" if settings.ai_enabled else "없음" }}</span>
+    <span>정리·요약 {{ settings.claude_model }} · 순원 리포트 {{ settings.claude_report_model }} · API 키 {{ "설정됨" if settings.ai_enabled else "없음" }}</span>
     {% if settings.ai_enabled %}<button class="btn-ghost py-1 text-xs">Claude 연결 확인</button>{% endif %}
   </form>
   {% if info and info.prayer_summary %}

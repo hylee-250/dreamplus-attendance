@@ -69,11 +69,11 @@
 도윤이는 요즘 너무 바빠서 말씀 읽을 시간 확보"></textarea>
     <div class="mt-3 flex flex-wrap items-center gap-3">
       <button type="button" id="organize" class="btn-primary">
-        <span class="when-idle">{{ "Claude로 정리하기" if settings.ai_enabled else "순원별로 나누기" }}</span>
+        <span class="when-idle">{{ "AI로 정리하기" if settings.ai_enabled else "순원별로 나누기" }}</span>
         <span class="when-busy hidden">정리하는 중…</span>
       </button>
       <span class="text-xs text-bark-500">
-        {% if settings.ai_enabled %}Claude가 이름을 맞추고 문장을 다듬어요{% else %}간단 모드 · "이름: 내용" 형식으로 나눠요 (AI 키 미설정){% endif %}
+        {% if settings.ai_enabled %}AI가 이름을 맞추고 문장을 다듬어요{% else %}간단 모드 · "이름: 내용" 형식으로 나눠요 (AI 키 미설정){% endif %}
       </span>
     </div>
     <p id="organize-error" class="mt-3 hidden rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700"></p>

@@ -127,3 +127,17 @@ class MemberMonthNote(Base):
     cell_id: Mapped[int] = mapped_column(ForeignKey("cell.id"), index=True)
     month: Mapped[date] = mapped_column(Date, index=True)
     note: Mapped[str] = mapped_column(Text)
+
+
+class MemberInsight(Base):
+    """순원별 월간 AI 리포트."""
+
+    __tablename__ = "member_insight"
+    __table_args__ = (UniqueConstraint("member_id", "month", name="uq_member_insight"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("member.id"), index=True)
+    month: Mapped[date] = mapped_column(Date, index=True)
+    content: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(String(80), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

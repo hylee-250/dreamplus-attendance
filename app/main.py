@@ -654,6 +654,15 @@ def member_history(request: Request, member_id: int, session: Session = Depends(
     the_cell = resolve_cell(request, session, member.cell_id)
     check_member(session, the_cell, member_id)
     timeline = reports.member_timeline(session, member)
+    this_month = reports.month_start(today_kst())
+    choices = sorted({e.month for e in timeline} | {this_month}, reverse=True)
+    if request.query_params.get("month"):
+        insight_month = min(reports.parse_month(request.query_params["month"]), this_month)
+    else:
+        written = [r.month for r in reports.cell_history(session, the_cell.id)]
+        insight_month = written[0] if written else (timeline[0].month if timeline else this_month)
+    if insight_month not in choices:
+        choices = sorted({*choices, insight_month}, reverse=True)
     return render(
         request,
         "member_history.html",
@@ -662,7 +671,37 @@ def member_history(request: Request, member_id: int, session: Session = Depends(
         member=member,
         timeline=timeline,
         merged=len(reports.same_person(session, member)) > 1,
+        insight_month=insight_month,
+        insight=reports.insight_for(session, member, insight_month),
+        insight_months=reports.insight_months(session, member),
+        month_choices=choices,
+        insight_error=request.query_params.get("error"),
     )
+
+
+@app.post("/reports/member/{member_id}/insight")
+def member_insight(
+    request: Request, member_id: int, month: str = Form(""), session: Session = Depends(get_session)
+):
+    member = session.get(Member, member_id)
+    if member is None:
+        raise HTTPException(status_code=404, detail="순원을 찾을 수 없어요.")
+    the_cell = resolve_cell(request, session, member.cell_id)
+    check_member(session, the_cell, member_id)
+    the_month = min(reports.parse_month(month), reports.month_start(today_kst()))
+    path = f"/reports/member/{member.id}"
+    month_q = the_month.isoformat()[:7]
+    context, has_data = reports.member_report_context(session, member, the_month)
+    if not has_data:
+        return back(path, month=month_q, error=f"{reports.fmt_month(the_month)}에는 아직 이 순원의 기록이 없어요.")
+    if not ai_budget.take():
+        return back(path, month=month_q, error="AI를 너무 자주 불렀어요. 잠시 후 다시 시도해 주세요.")
+    try:
+        content, model = ai.member_report(f"{member.name} ({the_cell.name})", context)
+    except ai.AIError as err:
+        return back(path, month=month_q, error=str(err))
+    reports.save_insight(session, member, the_month, content, model)
+    return back(path, month=month_q)
 
 
 # ---------- 다락방장 ----------

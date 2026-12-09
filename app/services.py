@@ -7,7 +7,17 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from .config import KST
-from .models import Attendance, AttendanceNote, Cell, CellReport, DayInfo, Member, MemberMonthNote, PrayerRequest
+from .models import (
+    Attendance,
+    AttendanceNote,
+    Cell,
+    CellReport,
+    DayInfo,
+    Member,
+    MemberInsight,
+    MemberMonthNote,
+    PrayerRequest,
+)
 
 WEEKDAYS = ["월", "화", "수", "목", "금", "토", "주일"]
 NAME_MAX = 20
@@ -236,6 +246,12 @@ def merge_duplicate_members(session: Session) -> int:
                         session.delete(row)
                     else:
                         row.member_id = keep.id
+            kept_insights = set(session.scalars(select(MemberInsight.month).where(MemberInsight.member_id == keep.id)))
+            for row in session.scalars(select(MemberInsight).where(MemberInsight.member_id == dup.id)):
+                if row.month in kept_insights:
+                    session.delete(row)
+                else:
+                    row.member_id = keep.id
             kept_notes = {n.month: n for n in session.scalars(select(MemberMonthNote).where(MemberMonthNote.member_id == keep.id))}
             for row in session.scalars(select(MemberMonthNote).where(MemberMonthNote.member_id == dup.id)):
                 mine = kept_notes.get(row.month)

@@ -7,8 +7,19 @@ from datetime import date, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import Attendance, Cell, CellReport, Member, MemberMonthNote, MonthlyReport
-from .services import cell_members, name_key, today_kst
+from .models import (
+    Attendance,
+    AttendanceNote,
+    Cell,
+    CellReport,
+    DayInfo,
+    Member,
+    MemberInsight,
+    MemberMonthNote,
+    MonthlyReport,
+    PrayerRequest,
+)
+from .services import cell_members, fmt_day, name_key, today_kst
 
 SECTION_MAX = 3000
 MEMBER_NOTE_MAX = 300
@@ -185,6 +196,7 @@ class MemberMonth:
     meetings: int = 0
     note: str = ""
     mentions: list[tuple[str, str]] = field(default_factory=list)  # (항목, 문장)
+    prayers: list[tuple[date, str]] = field(default_factory=list)
 
     @property
     def percent(self) -> int:
@@ -249,6 +261,12 @@ def member_timeline(session: Session, member: Member, months: int = 12) -> list[
         )
     ):
         entry(note.month, note.cell_id).note = note.note
+    for p in session.scalars(
+        select(PrayerRequest)
+        .where(PrayerRequest.member_id.in_(ids), PrayerRequest.day >= start, PrayerRequest.day < end)
+        .order_by(PrayerRequest.day)
+    ):
+        entry(month_start(p.day), p.cell_id).prayers.append((p.day, p.content.strip()))
     name = name_key(member.name)
     for report in session.scalars(
         select(MonthlyReport).where(
@@ -320,3 +338,99 @@ def report_as_text(cell_name: str, month: date, report: MonthlyReport | None, no
     if notes:
         lines += ["", "- 순원별 근황"] + [f"{m.name}: {text}" for m, text in notes]
     return "\n".join(lines) if len(lines) > 1 else ""
+
+
+
+# ---------- 순원별 AI 리포트 ----------
+
+
+def insight_for(session: Session, member: Member, month: date) -> MemberInsight | None:
+    ids = [m.id for m in same_person(session, member)]
+    return session.scalar(
+        select(MemberInsight)
+        .where(MemberInsight.member_id.in_(ids), MemberInsight.month == month)
+        .order_by(MemberInsight.updated_at.desc())
+        .limit(1)
+    )
+
+
+def insight_months(session: Session, member: Member) -> list[date]:
+    ids = [m.id for m in same_person(session, member)]
+    return sorted(
+        set(session.scalars(select(MemberInsight.month).where(MemberInsight.member_id.in_(ids)))), reverse=True
+    )
+
+
+def save_insight(session: Session, member: Member, month: date, content: str, model: str) -> MemberInsight:
+    row = insight_for(session, member, month)
+    if row is None:
+        row = MemberInsight(member_id=member.id, month=month, content=content, model=model)
+        session.add(row)
+    else:
+        row.content, row.model = content, model
+    session.commit()
+    return row
+
+
+def _month_block(e: MemberMonth, attendance_notes: list[str], detail: bool) -> list[str]:
+    lines = [f"## {fmt_month(e.month)} ({e.cell_name})"]
+    lines.append(f"- 순모임 출석: {e.attended}/{e.meetings}회" if e.meetings else "- 순모임 기록 없음")
+    lines += [f"- 출석 메모: {n}" for n in attendance_notes]
+    if e.note:
+        lines.append(f"- 순장이 남긴 근황: {e.note}")
+    lines += [f"- 순보고서({label}): {sentence}" for label, sentence in e.mentions]
+    limit = 2000 if detail else 500
+    for day, content in e.prayers:
+        lines.append(f"- 기도제목 {fmt_day(day)}:\n{content[:limit]}")
+    return lines
+
+
+def member_report_context(session: Session, member: Member, month: date, history_months: int = 6) -> tuple[str, bool]:
+    """AI에 넘길 기록 묶음과, 대상 달에 기록이 있는지 여부."""
+    people = same_person(session, member)
+    ids = [m.id for m in people]
+    span_start = month
+    for _ in range(history_months):
+        span_start = prev_month(span_start)
+    timeline = [
+        e for e in member_timeline(session, member, months=24) if span_start <= e.month <= month
+    ]
+    notes: dict[date, list[str]] = {}
+    for n in session.scalars(
+        select(AttendanceNote)
+        .where(AttendanceNote.member_id.in_(ids), AttendanceNote.day >= span_start, AttendanceNote.day < next_month(month))
+        .order_by(AttendanceNote.day)
+    ):
+        notes.setdefault(month_start(n.day), []).append(f"{fmt_day(n.day)} {n.note}")
+
+    current = next((e for e in timeline if e.month == month), None)
+    has_data = bool(current and (current.attended or current.note or current.mentions or current.prayers))
+    name = name_key(member.name)
+    lines = [f"# 순원: {name}" + (" (새가족)" if member.is_newcomer else ""), "", "# 이번 달"]
+    lines += _month_block(current, notes.get(month, []), True) if current else [f"## {fmt_month(month)}", "- 기록 없음"]
+
+    summaries = [
+        f"- {fmt_day(info.day)}: {line.strip()}"
+        for info in session.scalars(
+            select(DayInfo).where(DayInfo.day >= span_start, DayInfo.day < next_month(month)).order_by(DayInfo.day)
+        )
+        for line in (info.prayer_summary or "").splitlines()
+        if name in line
+    ]
+    if summaries:
+        lines += ["", "# 다락방 기도제목 요약에서 이 순원이 언급된 부분"] + summaries
+
+    previous = [e for e in timeline if e.month < month]
+    if previous:
+        lines += ["", "# 이전 달 기록 (최근 순)"]
+        for e in previous:
+            lines += _month_block(e, notes.get(e.month, []), False)
+    last = session.scalar(
+        select(MemberInsight)
+        .where(MemberInsight.member_id.in_(ids), MemberInsight.month < month)
+        .order_by(MemberInsight.month.desc())
+        .limit(1)
+    )
+    if last:
+        lines += ["", f"# 지난 리포트 ({fmt_month(last.month)})", last.content[:3000]]
+    return "\n".join(lines), has_data

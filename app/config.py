@@ -40,6 +40,8 @@ class Settings:
     claude_fallback_model: str = field(
         default_factory=lambda: _env("CLAUDE_FALLBACK_MODEL") or "claude-sonnet-5-5"
     )
+    # Monthly per-member reports weigh several months of notes, so they get the stronger model.
+    claude_report_model: str = field(default_factory=lambda: _env("CLAUDE_REPORT_MODEL") or "claude-sonnet-5-5")
 
     @property
     def codes_configured(self) -> bool:

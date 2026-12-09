@@ -98,7 +98,7 @@ def _explain(err: Exception) -> str:
     if status == 429:
         return "요청이 몰려 잠시 막혔어요. 조금 뒤에 다시 눌러 주세요."
     if status == 404 or (status == 400 and "model:" in text):
-        return f"모델 '{settings.claude_model}'을 쓸 수 없어요. CLAUDE_MODEL·CLAUDE_FALLBACK_MODEL 값을 확인해 주세요. ({detail})"
+        return f"지정한 Claude 모델을 쓸 수 없어요. CLAUDE_MODEL·CLAUDE_REPORT_MODEL 값을 확인해 주세요. ({detail})"
     if status == 400:
         return f"Claude가 요청을 거부했어요. 개발자에게 아래 내용을 전달해 주세요. ({detail})"
     if status and status >= 500:
@@ -111,10 +111,11 @@ def _model_unavailable(err: anthropic.APIError) -> bool:
     return status == 404 or (status == 400 and "model" in str(err).lower())
 
 
-def _create(**kwargs):
-    models = [settings.claude_model]
-    if settings.claude_fallback_model and settings.claude_fallback_model != settings.claude_model:
-        models.append(settings.claude_fallback_model)
+def _create(*, model: str | None = None, fallback: str | None = None, **kwargs):
+    models = [model or settings.claude_model]
+    fallback = fallback if model else settings.claude_fallback_model
+    if fallback and fallback not in models:
+        models.append(fallback)
     try:
         for i, model in enumerate(models):
             try:
@@ -255,3 +256,50 @@ def summarize_prayers(day_label: str, groups: list[tuple[str, list[tuple[str, st
     if not text:
         raise AIError("요약 결과가 비어 있어요. 다시 시도해 주세요.")
     return text
+
+
+MEMBER_REPORT_SYSTEM = """당신은 교회 대학청년부 순장과 다락방장을 돕는 비서입니다.
+한 순원에 대해 이번 달 기록(출석, 기도제목, 순보고서, 순장이 남긴 근황)과 이전 몇 달의 기록을 읽고,
+순장이 이 지체를 돌보고 기도하는 데 쓸 수 있는 월간 리포트를 씁니다.
+
+다음 형식의 일반 텍스트로 답하세요(마크다운 기호 #, ** 는 쓰지 말고 아래 머리말과 '- ' 목록만 사용).
+
+[한눈에 보기]
+두세 문장으로 이번 달 이 지체의 모습
+
+[출석과 참여]
+- 이번 달 출석과 지난달들과 비교한 흐름
+
+[기도제목의 흐름]
+- 이번 달 기도제목의 핵심과, 이전 달부터 이어지거나 달라진 점
+
+[변화와 근황]
+- 순보고서·근황에서 보이는 변화 (좋아진 점, 새로 생긴 어려움)
+
+[돌봄 포인트]
+- 순장이 이번 달 해 볼 만한 구체적인 돌봄 1~3개 (연락, 만남, 기도 등)
+
+[함께 기도할 제목]
+- 2~3개
+
+규칙:
+- 주어진 기록에 있는 사실만 쓰고, 없는 내용이나 추측·진단·평가를 지어내지 마세요.
+- 기록이 적으면 적다고 솔직히 쓰고 짧게 마무리하세요.
+- 따뜻하고 담백한 말투로, 이 지체를 판단하지 않는 표현을 쓰세요."""
+
+
+def member_report(member_label: str, context: str) -> tuple[str, str]:
+    """(리포트, 실제로 쓴 모델)을 돌려줍니다."""
+    if not settings.ai_enabled:
+        raise AIError("ANTHROPIC_API_KEY가 설정되지 않아 AI 리포트를 만들 수 없어요.")
+    msg = _create(
+        model=settings.claude_report_model,
+        fallback=settings.claude_model,
+        max_tokens=2000,
+        system=MEMBER_REPORT_SYSTEM,
+        messages=[{"role": "user", "content": f"{member_label}의 기록입니다.\n\n{context[:40000]}"}],
+    )
+    text = "".join(b.text for b in msg.content if b.type == "text").strip()
+    if not text:
+        raise AIError("리포트 결과가 비어 있어요. 다시 시도해 주세요.")
+    return text, getattr(msg, "model", settings.claude_report_model)

@@ -583,6 +583,8 @@ def reports_page(request: Request, cell: int | None = None, session: Session = D
         this_month=this_month,
         this_report=reports.report_for(session, the_cell.id, this_month),
         members=reports.month_members(session, the_cell, this_month),
+        insight_month=history[0][0] if history else this_month,
+        insight_choices=sorted({m for m, *_ in history} | {this_month}, reverse=True),
         sections=reports.SECTIONS,
         saved=request.query_params.get("saved"),
     )
@@ -689,19 +691,48 @@ def member_insight(
     the_cell = resolve_cell(request, session, member.cell_id)
     check_member(session, the_cell, member_id)
     the_month = min(reports.parse_month(month), reports.month_start(today_kst()))
-    path = f"/reports/member/{member.id}"
-    month_q = the_month.isoformat()[:7]
-    context, has_data = reports.member_report_context(session, member, the_month)
+    error = generate_insight(session, member, the_cell, the_month)
+    return back(f"/reports/member/{member.id}", month=the_month.isoformat()[:7], error=error)
+
+
+def generate_insight(session: Session, member: Member, cell: Cell, month: date) -> str | None:
+    """리포트를 만들어 저장합니다. 실패하면 사용자에게 보여 줄 이유를 돌려줍니다."""
+    context, has_data = reports.member_report_context(session, member, month)
     if not has_data:
-        return back(path, month=month_q, error=f"{reports.fmt_month(the_month)}에는 아직 이 순원의 기록이 없어요.")
+        return f"{reports.fmt_month(month)}에는 아직 이 순원의 기록이 없어요."
     if not ai_budget.take():
-        return back(path, month=month_q, error="AI를 너무 자주 불렀어요. 잠시 후 다시 시도해 주세요.")
+        return "AI를 너무 자주 불렀어요. 잠시 후 다시 시도해 주세요."
     try:
-        content, model = ai.member_report(f"{member.name} ({the_cell.name})", context)
+        content, model = ai.member_report(f"{member.name} ({cell.name})", context)
     except ai.AIError as err:
-        return back(path, month=month_q, error=str(err))
-    reports.save_insight(session, member, the_month, content, model)
-    return back(path, month=month_q)
+        return str(err)
+    reports.save_insight(session, member, month, content, model)
+    return None
+
+
+@app.post("/reports/insights/one")
+def cell_insight_one(
+    request: Request,
+    member_id: int = Form(...),
+    month: str = Form(""),
+    redo: str = Form(""),
+    session: Session = Depends(get_session),
+):
+    """순 전체 리포트를 만들 때 화면에서 한 명씩 부릅니다 (한 요청이 너무 길어지지 않도록)."""
+    member = session.get(Member, member_id)
+    if member is None:
+        return JSONResponse({"status": "error", "message": "순원을 찾을 수 없어요."})
+    the_cell = resolve_cell(request, session, member.cell_id)
+    check_member(session, the_cell, member_id)
+    the_month = min(reports.parse_month(month), reports.month_start(today_kst()))
+    if not redo and reports.insight_for(session, member, the_month):
+        return {"status": "kept", "message": "이미 있어서 건너뜀"}
+    if not reports.member_report_context(session, member, the_month)[1]:
+        return {"status": "skipped", "message": "기록이 없어 건너뜀"}
+    error = generate_insight(session, member, the_cell, the_month)
+    if error:
+        return JSONResponse({"status": "error", "message": error})
+    return {"status": "done", "message": "완료"}
 
 
 # ---------- 다락방장 ----------

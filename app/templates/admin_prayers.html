@@ -14,13 +14,13 @@
     <div class="flex-1">
       <h2 class="font-bold">이번 주 기도 흐름 요약</h2>
       <p class="mt-0.5 text-xs text-bark-500">
-        {% if settings.ai_enabled %}Claude가 공통 주제, 다락방 공동 기도제목, 돌봄이 필요해 보이는 지체를 정리해요.{% else %}ANTHROPIC_API_KEY를 설정하면 Claude 요약을 쓸 수 있어요.{% endif %}
+        {% if settings.ai_enabled %}AI가 공통 주제, 다락방 공동 기도제목, 돌봄이 필요해 보이는 지체를 정리해요.{% else %}ANTHROPIC_API_KEY를 설정하면 AI 요약을 쓸 수 있어요.{% endif %}
       </p>
     </div>
     {% if settings.ai_enabled %}
     <form method="post" action="/admin/prayers/summary" onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='요약하는 중… (10~30초)'">
       <input type="hidden" name="day" value="{{ day.isoformat() }}">
-      <button class="btn-primary" {{ 'disabled' if not count }}>{{ "다시 요약하기" if info and info.prayer_summary else "Claude로 요약하기" }}</button>
+      <button class="btn-primary" {{ 'disabled' if not count }}>{{ "다시 요약하기" if info and info.prayer_summary else "AI로 요약하기" }}</button>
     </form>
     {% endif %}
   </div>
@@ -30,7 +30,7 @@
     onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='확인하는 중…'">
     <input type="hidden" name="day" value="{{ day.isoformat() }}">
     <span>정리·요약 {{ settings.claude_model }} · 순원 리포트 {{ settings.claude_report_model }} · API 키 {{ "설정됨" if settings.ai_enabled else "없음" }}</span>
-    {% if settings.ai_enabled %}<button class="btn-ghost py-1 text-xs">Claude 연결 확인</button>{% endif %}
+    {% if settings.ai_enabled %}<button class="btn-ghost py-1 text-xs">AI 연결 확인</button>{% endif %}
   </form>
   {% if info and info.prayer_summary %}
   <div class="mt-4 whitespace-pre-line rounded-xl bg-cream-50 p-4 text-[15px] leading-relaxed ring-1 ring-cream-200">{{ info.prayer_summary }}</div>

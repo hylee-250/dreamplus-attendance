@@ -404,7 +404,8 @@ def member_report_context(session: Session, member: Member, month: date, history
         notes.setdefault(month_start(n.day), []).append(f"{fmt_day(n.day)} {n.note}")
 
     current = next((e for e in timeline if e.month == month), None)
-    has_data = bool(current and (current.attended or current.note or current.mentions or current.prayers))
+    # A month of absence after earlier records is itself worth a report.
+    has_data = current is not None and any(e.attended or e.note or e.mentions or e.prayers for e in timeline)
     name = name_key(member.name)
     lines = [f"# 순원: {name}" + (" (새가족)" if member.is_newcomer else ""), "", "# 이번 달"]
     lines += _month_block(current, notes.get(month, []), True) if current else [f"## {fmt_month(month)}", "- 기록 없음"]

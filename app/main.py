@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import math
 import json
@@ -81,6 +82,9 @@ def fmt_time(dt) -> str:
     return f"{dt.month}/{dt.day} {dt:%H:%M}"
 
 
+templates.env.globals["asset_v"] = hashlib.sha1(
+    b"".join((BASE_DIR / "static" / name).read_bytes() for name in ("app.css", "app.js"))
+).hexdigest()[:10]
 templates.env.filters["day"] = fmt_day
 templates.env.filters["time"] = fmt_time
 templates.env.filters["month"] = reports.fmt_month

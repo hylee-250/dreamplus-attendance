@@ -695,6 +695,10 @@ def member_insight(
     return back(f"/reports/member/{member.id}", month=the_month.isoformat()[:7], error=error)
 
 
+def all_member_names(session: Session) -> list[str]:
+    return list(session.scalars(select(Member.name)))
+
+
 def generate_insight(session: Session, member: Member, cell: Cell, month: date) -> str | None:
     """리포트를 만들어 저장합니다. 실패하면 사용자에게 보여 줄 이유를 돌려줍니다."""
     context, has_data = reports.member_report_context(session, member, month)
@@ -703,7 +707,7 @@ def generate_insight(session: Session, member: Member, cell: Cell, month: date) 
     if not ai_budget.take():
         return "AI를 너무 자주 불렀어요. 잠시 후 다시 시도해 주세요."
     try:
-        content, model = ai.member_report(f"{member.name} ({cell.name})", context)
+        content, model = ai.member_report(f"{member.name} ({cell.name})", context, all_member_names(session))
     except ai.AIError as err:
         return str(err)
     reports.save_insight(session, member, month, content, model)
@@ -828,6 +832,7 @@ def admin_prayer_summary(
         summary = ai.summarize_prayers(
             fmt_day(the_day, with_year=True),
             [(c.name, [(m.name, content) for m, content in items]) for c, items in groups],
+            all_member_names(session),
         )
     except ai.AIError as err:
         return back("/admin/prayers", day=the_day.isoformat(), error=str(err))

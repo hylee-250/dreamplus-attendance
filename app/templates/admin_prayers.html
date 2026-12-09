@@ -14,7 +14,7 @@
     <div class="flex-1">
       <h2 class="font-bold">이번 주 기도 흐름 요약</h2>
       <p class="mt-0.5 text-xs text-bark-500">
-        {% if settings.ai_enabled %}AI가 공통 주제, 다락방 공동 기도제목, 돌봄이 필요해 보이는 지체를 정리해요.{% else %}ANTHROPIC_API_KEY를 설정하면 AI 요약을 쓸 수 있어요.{% endif %}
+        {% if settings.ai_enabled %}AI가 공통 주제, 다락방 공동 기도제목, 돌봄이 필요해 보이는 지체를 정리해요.{{ " 이름은 가려서 보내요." if settings.ai_mask_names }}{% else %}ANTHROPIC_API_KEY를 설정하면 AI 요약을 쓸 수 있어요.{% endif %}
       </p>
     </div>
     {% if settings.ai_enabled %}

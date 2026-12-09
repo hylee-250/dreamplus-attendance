@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import anthropic
 
 from .config import settings
+from .privacy import MASK_NOTE, Masker
 
 RAW_MAX = 8000
 
@@ -17,7 +18,7 @@ ORGANIZE_SYSTEM = """당신은 교회 대학청년부 순장을 돕는 비서입
 순장이 순모임에서 받아 적은 기도제목 메모(카톡 복붙, 줄임말, 섞인 순서 등)를 순원별로 정리합니다.
 
 규칙:
-- 순원 명단에 있는 이름과 매칭하세요. '새봄', '은결이', '도윤 형'처럼 이름 일부·애칭으로 불러도 명단의 정확한 이름으로 바꿉니다.
+- 순원 명단에 있는 사람과 매칭하세요. 이름 일부·애칭으로 불러도 명단의 정확한 이름(기호)으로 바꿉니다.
 - 명단에 없는 사람이면 메모에 적힌 이름을 그대로 쓰세요.
 - 각 사람의 기도제목은 '- '로 시작하는 짧은 항목들로 씁니다. 한 항목은 한 가지 제목만 담습니다.
 - 말투는 "~하도록", "~을 위해", "~할 수 있도록"처럼 기도제목에 쓰는 담백한 명사형 어미로 통일합니다.
@@ -74,6 +75,14 @@ class OrganizedEntry:
     name: str
     prayer: str
     member_id: int | None = None
+
+
+def _masker(names) -> Masker:
+    return Masker(names if settings.ai_mask_names else [])
+
+
+def _system(prompt: str) -> str:
+    return f"{prompt}\n\n{MASK_NOTE}" if settings.ai_mask_names else prompt
 
 
 def _client() -> anthropic.Anthropic:
@@ -159,13 +168,14 @@ def organize_prayers(raw: str, roster: dict[str, int]) -> tuple[list[OrganizedEn
     if not settings.ai_enabled:
         return _organize_locally(raw, roster), False
 
-    names = ", ".join(roster) or "(명단 없음)"
+    masker = _masker(roster)
+    names = ", ".join(masker.mask(n) for n in roster) or "(명단 없음)"
     # Newer models reject a forced tool_choice, so the prompt asks for the tool and JSON text is the fallback.
     msg = _create(
         max_tokens=4000,
-        system=ORGANIZE_SYSTEM,
+        system=_system(ORGANIZE_SYSTEM),
         tools=[ORGANIZE_TOOL],
-        messages=[{"role": "user", "content": f"순원 명단: {names}\n\n<메모>\n{raw}\n</메모>"}],
+        messages=[{"role": "user", "content": f"순원 명단: {names}\n\n<메모>\n{masker.mask(raw)}\n</메모>"}],
     )
 
     items: list = []
@@ -179,8 +189,8 @@ def organize_prayers(raw: str, roster: dict[str, int]) -> tuple[list[OrganizedEn
     for item in items:
         if not isinstance(item, dict):
             continue
-        name = str(item.get("name", "")).strip()[:20]
-        prayer = str(item.get("prayer", "")).strip()
+        name = masker.person_of(str(item.get("name", "")))[:20].strip()
+        prayer = masker.unmask(str(item.get("prayer", ""))).strip()
         if name and prayer:
             entries.append(OrganizedEntry(name, prayer, match_name(name, roster)))
     if not entries:
@@ -237,22 +247,25 @@ def _name_of(member_id: int | None, roster: dict[str, int]) -> str:
     return next((n for n, i in roster.items() if i == member_id), "")
 
 
-def summarize_prayers(day_label: str, groups: list[tuple[str, list[tuple[str, str]]]]) -> str:
+def summarize_prayers(
+    day_label: str, groups: list[tuple[str, list[tuple[str, str]]]], names: list[str] | None = None
+) -> str:
     if not settings.ai_enabled:
         raise AIError("ANTHROPIC_API_KEY가 설정되지 않아 AI 요약을 쓸 수 없어요.")
+    masker = _masker([name for _, items in groups for name, _ in items] + list(names or []))
     body_parts = []
     for cell_name, items in groups:
         for name, content in items:
             body_parts.append(f"{name}({cell_name}):\n{content.strip()}")
     if not body_parts:
         raise AIError("이 날짜에 저장된 기도제목이 아직 없어요.")
-    body = "\n\n".join(body_parts)[:60000]
+    body = masker.mask("\n\n".join(body_parts))[:60000]
     msg = _create(
         max_tokens=2500,
-        system=SUMMARY_SYSTEM,
+        system=_system(SUMMARY_SYSTEM),
         messages=[{"role": "user", "content": f"{day_label} 기도제목입니다.\n\n{body}"}],
     )
-    text = "".join(b.text for b in msg.content if b.type == "text").strip()
+    text = masker.unmask("".join(b.text for b in msg.content if b.type == "text")).strip()
     if not text:
         raise AIError("요약 결과가 비어 있어요. 다시 시도해 주세요.")
     return text
@@ -288,18 +301,21 @@ MEMBER_REPORT_SYSTEM = """당신은 교회 대학청년부 순장과 다락방�
 - 따뜻하고 담백한 말투로, 이 지체를 판단하지 않는 표현을 쓰세요."""
 
 
-def member_report(member_label: str, context: str) -> tuple[str, str]:
-    """(리포트, 실제로 쓴 모델)을 돌려줍니다."""
+def member_report(member_label: str, context: str, names: list[str]) -> tuple[str, str]:
+    """(리포트, 실제로 쓴 모델)을 돌려줍니다. names는 기록에 나올 수 있는 모든 이름(가릴 대상)."""
     if not settings.ai_enabled:
         raise AIError("ANTHROPIC_API_KEY가 설정되지 않아 AI 리포트를 만들 수 없어요.")
+    masker = _masker(names)
     msg = _create(
         model=settings.claude_report_model,
         fallback=settings.claude_model,
         max_tokens=2000,
-        system=MEMBER_REPORT_SYSTEM,
-        messages=[{"role": "user", "content": f"{member_label}의 기록입니다.\n\n{context[:40000]}"}],
+        system=_system(MEMBER_REPORT_SYSTEM),
+        messages=[
+            {"role": "user", "content": masker.mask(f"{member_label}의 기록입니다.\n\n{context[:40000]}")}
+        ],
     )
-    text = "".join(b.text for b in msg.content if b.type == "text").strip()
+    text = masker.unmask("".join(b.text for b in msg.content if b.type == "text")).strip()
     if not text:
         raise AIError("리포트 결과가 비어 있어요. 다시 시도해 주세요.")
     return text, getattr(msg, "model", settings.claude_report_model)

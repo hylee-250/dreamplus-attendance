@@ -73,7 +73,7 @@
         <span class="when-busy hidden">정리하는 중…</span>
       </button>
       <span class="text-xs text-bark-500">
-        {% if settings.ai_enabled %}AI가 이름을 맞추고 문장을 다듬어요{% else %}간단 모드 · "이름: 내용" 형식으로 나눠요 (AI 키 미설정){% endif %}
+        {% if settings.ai_enabled %}AI가 이름을 맞추고 문장을 다듬어요{{ " · 이름은 가려서 보내요" if settings.ai_mask_names }}{% else %}간단 모드 · "이름: 내용" 형식으로 나눠요 (AI 키 미설정){% endif %}
       </span>
     </div>
     <p id="organize-error" class="mt-3 hidden rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700"></p>

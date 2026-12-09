@@ -43,7 +43,7 @@ FastAPI로 만들었고 Cloudtype에 배포하며 Neon(PostgreSQL)을 DB로 씁�
 출석 체크와 이미지 저장에는 API가 필요 없습니다. API 키가 없거나 크레딧이 끝나도 앱은 그대로 동작합니다.
 기도제목 정리·요약은 비용이 낮은 `claude-haiku-4-5`(`CLAUDE_MODEL`), 순원 리포트는 여러 달 기록을 함께 읽어야 해서 `claude-sonnet-5-5`(`CLAUDE_REPORT_MODEL`)를 씁니다. 지정한 모델을 쓸 수 없으면 다른 모델로 한 번 더 시도합니다. 과도한 호출을 막으려고 서버 한 대당 시간당 120회로 제한합니다.
 
-> 기도제목 정리·요약, 순원 리포트를 누르면 그 내용이 Anthropic(Claude API)으로 전송됩니다. 순장들에게 미리 알려 주세요.
+> 기도제목 정리·요약, 순원 리포트를 누르면 그 내용이 Anthropic(Claude API)으로 전송됩니다. 보내기 전에 명단에 있는 이름은 `[P1]`, `[p1]`(이름만 부른 경우) 같은 기호로 바꾸고, 돌아온 결과에서 다시 이름으로 되돌립니다(`app/privacy.py`). 명단에 없는 사람 이름이나 학교·회사 같은 정보는 가려지지 않으니, 순장들에게 미리 알려 주세요.
 
 ## 환경 변수
 
@@ -56,6 +56,7 @@ FastAPI로 만들었고 Cloudtype에 배포하며 Neon(PostgreSQL)을 DB로 씁�
 | `ANTHROPIC_API_KEY` | Claude API 키 (선택) |
 | `CLAUDE_MODEL` | 기도제목 정리·요약 모델. 기본 `claude-haiku-4-5` |
 | `CLAUDE_FALLBACK_MODEL` | `CLAUDE_MODEL`을 쓸 수 없을 때 대신 쓸 모델. 기본 `claude-sonnet-5-5` |
+| `AI_MASK_NAMES` | AI에 보낼 때 순원 이름을 기호로 가릴지. 기본 켜짐, `0`이면 끔 |
 | `CLAUDE_REPORT_MODEL` | 순원별 월간 AI 리포트 모델. 기본 `claude-sonnet-5-5` (쓸 수 없으면 `CLAUDE_MODEL`로 다시 시도) |
 | `BRAND`, `GROUP_NAME` | 화면·이미지 상단 이름 (기본 `DREAM PLUS`, `은혜다락방`) |
 | `AUTH_GRACE_MINUTES` | 코드를 넣은 뒤 다른 순으로 바꾸거나 나갔다 다시 들어올 때 코드를 다시 묻지 않는 시간(분). 기본 30 |
@@ -98,7 +99,8 @@ app/
   main.py       라우트 (로그인, 출석 체크, 기도제목, 다락방장 현황·명단)
   services.py   날짜 계산, 순별 출결 집계, 명단 붙여넣기 파싱
   reports.py    월간 순보고서, 순원별 달마다 기록
-  ai.py         Claude API 연동 (기도제목 정리·요약)과 키 없을 때의 대체 동작
+  ai.py         Claude API 연동 (기도제목 정리·요약·순원 리포트)과 키 없을 때의 대체 동작
+  privacy.py    AI에 보내기 전 이름 가리기·되돌리기
   models.py     cell, member, attendance, attendance_note, cell_report, prayer_request, day_info, monthly_report, member_month_note
   seed.py       가명으로 된 예시 명단 · 11/29 출결 (로컬 확인용)
   templates/    Jinja2 + HTMX 화면 (partials/report_card.html 이 저장되는 이미지 레이아웃)

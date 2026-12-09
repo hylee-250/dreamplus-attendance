@@ -41,6 +41,8 @@ class Settings:
         default_factory=lambda: _env("CLAUDE_FALLBACK_MODEL") or "claude-sonnet-5-5"
     )
     # Monthly per-member reports weigh several months of notes, so they get the stronger model.
+    # Names are swapped for [P1]-style tokens before anything goes to the AI provider.
+    ai_mask_names: bool = field(default_factory=lambda: _env("AI_MASK_NAMES", "1").lower() not in ("0", "false", "no"))
     claude_report_model: str = field(default_factory=lambda: _env("CLAUDE_REPORT_MODEL") or "claude-sonnet-5-5")
 
     @property

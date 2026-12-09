@@ -486,3 +486,26 @@ def member_report_context(session: Session, member: Member, month: date, history
     if last:
         lines += ["", f"# 지난 리포트 ({fmt_month(last.month)})", last.content[:3000]]
     return "\n".join(lines), has_data
+
+
+def cell_insights(session: Session, cell: Cell, month: date) -> list[tuple[Member, MemberInsight | None]]:
+    """그 달 순원 명단 순서대로 리포트를 짝지어 줍니다. 리포트가 있는 예전 순원도 뒤에 붙여요."""
+    members = month_members(session, cell, month)
+    rows = session.execute(
+        select(MemberInsight, Member)
+        .join(Member, Member.id == MemberInsight.member_id)
+        .where(Member.cell_id == cell.id, MemberInsight.month == month)
+    ).all()
+    by_key = {name_key(m.name): ins for ins, m in rows}
+    out = [(m, by_key.pop(name_key(m.name), None)) for m in members]
+    out += [(m, ins) for ins, m in rows if name_key(m.name) in by_key]
+    return out
+
+
+def insight_counts(session: Session, cell_id: int) -> dict[date, int]:
+    counts: dict[date, int] = {}
+    for month in session.scalars(
+        select(MemberInsight.month).join(Member, Member.id == MemberInsight.member_id).where(Member.cell_id == cell_id)
+    ):
+        counts[month] = counts.get(month, 0) + 1
+    return counts

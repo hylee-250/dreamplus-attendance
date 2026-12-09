@@ -49,7 +49,10 @@
       <p class="text-sm text-bark-500">아직 보고서를 쓰지 않았어요.</p>
       {% endif %}
     </div>
-    <a href="/reports?cell={{ r.cell.id }}" class="mt-4 text-sm font-semibold text-gold-600 hover:underline">{{ r.cell.name }} 지난 보고서·순원 기록 →</a>
+    <div class="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-sm font-semibold text-gold-600">
+      <a href="/reports?cell={{ r.cell.id }}" class="hover:underline">{{ r.cell.name }} 지난 보고서·순원 기록 →</a>
+      <a href="/reports/insights?cell={{ r.cell.id }}&month={{ month.isoformat()[:7] }}" class="hover:underline">순원 리포트 →</a>
+    </div>
   </article>
   {% endfor %}
 </div>

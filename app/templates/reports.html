@@ -55,6 +55,7 @@
         <div class="mt-4 flex gap-2">
           <a href="/reports/write?month={{ m.isoformat()[:7] }}{{ cq }}" class="btn-ghost">고치기</a>
           <button type="button" class="btn-ghost" data-copy="text-{{ m.isoformat() }}">카톡용 텍스트 복사</button>
+          {% if insight_counts.get(m) %}<a href="/reports/insights?month={{ m.isoformat()[:7] }}{{ cq }}" class="btn-ghost">순원 리포트 {{ insight_counts[m] }}명 보기</a>{% endif %}
         </div>
       </div>
     </details>
@@ -94,6 +95,7 @@
         <span class="when-busy hidden">만드는 중… <span id="bulk-progress"></span></span>
       </button>
       {% if not settings.ai_enabled %}<p class="mt-2 text-xs text-bark-500">ANTHROPIC_API_KEY를 설정하면 쓸 수 있어요.</p>{% endif %}
+      <a id="bulk-view" href="/reports/insights?month={{ insight_month.isoformat()[:7] }}{{ cq }}" class="btn-ghost mt-2 w-full">이 달 순원 리포트 모아보기</a>
       <ul id="bulk-list" class="mt-3 hidden space-y-1.5 text-sm">
         {% for m in members %}
         <li class="flex items-center justify-between gap-2" data-member="{{ m.id }}">
@@ -123,8 +125,12 @@
     if (!btn) return;
     const cellParam = {{ (cell.id if role == "admin" else none) | tojson }};
     const colors = { done: "text-emerald-700", kept: "text-bark-500", skipped: "text-bark-500", error: "text-red-600" };
+    document.getElementById("bulk-month").addEventListener("change", (e) => {
+      document.getElementById("bulk-view").href = `/reports/insights?month=${e.target.value}${cellParam ? `&cell=${cellParam}` : ""}`;
+    });
     btn.addEventListener("click", async () => {
       const month = document.getElementById("bulk-month").value;
+      document.getElementById("bulk-view").href = `/reports/insights?month=${month}${cellParam ? `&cell=${cellParam}` : ""}`;
       const redo = document.getElementById("bulk-redo").checked;
       const items = [...document.querySelectorAll("#bulk-list li")];
       document.getElementById("bulk-list").classList.remove("hidden");

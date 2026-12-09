@@ -1,0 +1,11 @@
+{# expects: text (AI 리포트 본문) #}
+{% for line in text.splitlines() if line.strip() %}
+{% set t = line.strip() %}
+{% if t.startswith("[") and t.endswith("]") %}
+<h3 class="mt-4 text-xs font-bold tracking-wide text-gold-600 first:mt-0">{{ t[1:-1] }}</h3>
+{% elif t.startswith("- ") %}
+<p class="mt-1 flex gap-2 text-[15px] leading-relaxed"><span class="text-gold-500">•</span><span>{{ t[2:] }}</span></p>
+{% else %}
+<p class="mt-1 text-[15px] leading-relaxed">{{ t }}</p>
+{% endif %}
+{% endfor %}

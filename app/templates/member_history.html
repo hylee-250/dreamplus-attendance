@@ -36,16 +36,7 @@
 
     {% if insight %}
     <article class="mt-4 rounded-xl bg-cream-50 p-4 ring-1 ring-cream-200">
-      {% for line in insight.content.splitlines() if line.strip() %}
-      {% set t = line.strip() %}
-      {% if t.startswith("[") and t.endswith("]") %}
-      <h3 class="mt-4 text-xs font-bold tracking-wide text-gold-600 first:mt-0">{{ t[1:-1] }}</h3>
-      {% elif t.startswith("- ") %}
-      <p class="mt-1 flex gap-2 text-[15px] leading-relaxed"><span class="text-gold-500">•</span><span>{{ t[2:] }}</span></p>
-      {% else %}
-      <p class="mt-1 text-[15px] leading-relaxed">{{ t }}</p>
-      {% endif %}
-      {% endfor %}
+      {% with text=insight.content %}{% include "partials/insight_body.html" %}{% endwith %}
     </article>
     <p class="mt-2 text-xs text-bark-500">{{ insight.updated_at | time }} 만듦 · {{ insight.model }} · AI가 쓴 글이라 실제와 다를 수 있어요</p>
     <textarea id="insight-text" class="hidden" readonly>[{{ member.name }} {{ insight_month | month }} 리포트]
@@ -62,6 +53,7 @@
         <span class="when-busy hidden">정리하는 중… (30초쯤 걸려요)</span>
       </button>
       {% if insight %}<button type="button" class="btn-ghost" data-copy="insight-text">텍스트 복사</button>{% endif %}
+      <a href="/reports/insights?month={{ insight_month.isoformat()[:7] }}{{ ('&cell=' ~ cell.id) if role == 'admin' }}" class="btn-ghost">{{ cell.name }} 순원 리포트 모아보기</a>
     </form>
     {% if not settings.ai_enabled %}<p class="mt-2 text-xs text-bark-500">ANTHROPIC_API_KEY를 설정하면 쓸 수 있어요.</p>{% endif %}
   </div>

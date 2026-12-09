@@ -43,6 +43,11 @@
       <p class="text-xs font-bold tracking-widest text-gold-600">{{ cell.name }}</p>
       <h2 class="text-lg font-extrabold">{{ r_month | month }} 순보고서</h2>
     </div>
+    <div class="flex rounded-lg bg-white p-0.5 ring-1 ring-cream-200" role="group" aria-label="보고서 달">
+      {% for m in report_months %}
+      <a href="/prayer?day={{ day.isoformat() }}&rm={{ m.isoformat()[:7] }}&report=1{% if role == 'admin' %}&cell={{ cell.id }}{% endif %}" class="rounded-md px-2.5 py-1 text-xs font-bold {{ 'bg-bark-800 text-white' if m == r_month else 'text-bark-600 hover:bg-cream-100' }}">{{ m.month }}월</a>
+      {% endfor %}
+    </div>
     <button type="button" class="rounded-lg px-3 py-1.5 text-sm font-semibold text-bark-600 hover:bg-cream-200" onclick="this.closest('dialog').close()">닫기</button>
   </div>
   <div class="p-3 sm:p-4">

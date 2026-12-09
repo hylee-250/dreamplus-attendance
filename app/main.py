@@ -480,7 +480,15 @@ def prayer_page(
         f"{the_cell.name} 기도제목 · {fmt_day(the_day)}",
         [(the_cell.name, [(m.name, prayers[m.id].content) for m in members if m.id in prayers])],
     )
-    report_month = min(reports.month_start(the_day), reports.month_start(today_kst()))
+    this_month = reports.month_start(today_kst())
+    last_month = reports.prev_month(this_month)
+    if request.query_params.get("rm"):
+        report_month = min(reports.parse_month(request.query_params["rm"]), this_month)
+    elif today_kst().day <= 15 and reports.report_is_empty(reports.report_for(session, the_cell.id, last_month)):
+        # Early in the month the report that's due is usually last month's.
+        report_month = last_month
+    else:
+        report_month = min(reports.month_start(the_day), this_month)
     report_ctx = {f"r_{k}": v for k, v in report_form_context(session, the_cell, report_month).items()}
     return render(
         request,
@@ -491,6 +499,7 @@ def prayer_page(
         members=members,
         report_saved=request.query_params.get("report_saved"),
         report_open=bool(request.query_params.get("report")),
+        report_months=[last_month, this_month],
         **report_ctx,
         prayers=prayers,
         share_text=share_text,
@@ -584,6 +593,7 @@ def reports_page(request: Request, cell: int | None = None, session: Session = D
         this_report=reports.report_for(session, the_cell.id, this_month),
         members=reports.month_members(session, the_cell, this_month),
         insight_month=history[0][0] if history else this_month,
+        insight_counts=reports.insight_counts(session, the_cell.id),
         insight_choices=sorted({m for m, *_ in history} | {this_month}, reverse=True),
         sections=reports.SECTIONS,
         saved=request.query_params.get("saved"),
@@ -650,6 +660,7 @@ async def report_save(request: Request, session: Session = Depends(get_session))
             day=parse_day(str(form.get("day") or "")).isoformat(),
             cell=cell_param(request, the_cell),
             report_saved=the_month.isoformat()[:7],
+            rm=the_month.isoformat()[:7],
         )
     return back("/reports", cell=cell_param(request, the_cell), saved=the_month.isoformat()[:7])
 
@@ -667,8 +678,9 @@ def member_history(request: Request, member_id: int, session: Session = Depends(
     if request.query_params.get("month"):
         insight_month = min(reports.parse_month(request.query_params["month"]), this_month)
     else:
+        made = reports.insight_months(session, member)
         written = [r.month for r in reports.cell_history(session, the_cell.id)]
-        insight_month = written[0] if written else (timeline[0].month if timeline else this_month)
+        insight_month = (made or written or [timeline[0].month if timeline else this_month])[0]
     if insight_month not in choices:
         choices = sorted({*choices, insight_month}, reverse=True)
     return render(
@@ -718,6 +730,37 @@ def generate_insight(session: Session, member: Member, cell: Cell, month: date) 
         return str(err)
     reports.save_insight(session, member, month, content, model)
     return None
+
+
+@app.get("/reports/insights", response_class=HTMLResponse)
+def cell_insights_page(
+    request: Request, month: str | None = None, cell: int | None = None, session: Session = Depends(get_session)
+):
+    the_cell = resolve_cell(request, session, cell)
+    this_month = reports.month_start(today_kst())
+    if month:
+        the_month = min(reports.parse_month(month), this_month)
+    else:
+        made = sorted(reports.insight_counts(session, the_cell.id), reverse=True)
+        the_month = made[0] if made else reports.prev_month(this_month)
+    rows = reports.cell_insights(session, the_cell, the_month)
+    share = "\n\n".join(
+        f"[{m.name} {reports.fmt_month(the_month)} 리포트]\n{ins.content}" for m, ins in rows if ins
+    )
+    return render(
+        request,
+        "insights.html",
+        nav="reports",
+        cell=the_cell,
+        cells=cell_choices(session, today_kst(), the_cell),
+        month=the_month,
+        prev_month=reports.prev_month(the_month),
+        next_month=reports.next_month(the_month),
+        is_this_month=the_month == this_month,
+        rows=rows,
+        made=sum(1 for _, ins in rows if ins),
+        share_text=share,
+    )
 
 
 @app.post("/reports/insights/one")

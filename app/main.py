@@ -57,6 +57,7 @@ async def lifespan(_: FastAPI):
     init_db()
     with SessionLocal() as session:
         merge_duplicate_members(session)
+        reports.strip_saved_titles(session)
     yield
 
 

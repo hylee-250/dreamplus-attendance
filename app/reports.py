@@ -87,12 +87,31 @@ _BRACKET_RE = re.compile(r"^\s*[\[【<(]\s*(" + _HEADER_ALT + r")\s*[\]】>)]\s*
 _HEADER_KEY = dict(_HEADER_LIST)
 
 
+_TITLE_RE = re.compile(r"^\W*[^.!?]{0,30}보\s*고\s*서\W*$")
+
+
+def strip_report_title(text: str) -> str:
+    """맨 위의 '[11월 OO순 순보고서]' 같은 제목 줄은 기록에 남길 필요가 없어서 뺍니다."""
+    lines = text.split("\n")
+    while lines and (not lines[0].strip() or _TITLE_RE.match(lines[0].strip())):
+        lines.pop(0)
+    return "\n".join(lines)
+
+
+def strip_saved_titles(session: Session) -> None:
+    for report in session.query(MonthlyReport).filter(MonthlyReport.situation.like("%보%고%서%")):
+        cleaned = strip_report_title(report.situation or "").strip()
+        if cleaned != (report.situation or "").strip():
+            report.situation = cleaned
+    session.commit()
+
+
 def parse_report_text(text: str) -> dict[str, str]:
     """붙여넣은 보고서를 머리말('- 순 상황', '기도제목:' 등) 기준으로 항목별로 나눕니다.
     머리말 앞에 쓴 글이나 머리말이 하나도 없는 글은 '순 상황'으로 둡니다."""
     parts: dict[str, list[str]] = {key: [] for key in SECTION_KEYS}
     current = "situation"
-    for line in text.replace("\r\n", "\n").split("\n"):
+    for line in strip_report_title(text.replace("\r\n", "\n")).split("\n"):
         m = _HEADER_RE.match(line) or _BRACKET_RE.match(line)
         if m:
             current = _HEADER_KEY[m.group(1)]

@@ -35,6 +35,7 @@ from .services import (
     fmt_day,
     import_roster,
     merge_duplicate_members,
+    name_key,
     parse_day,
     replace_roster,
     roster_as_text,
@@ -1069,6 +1070,84 @@ def member_update(
             member.sort_order = len(cell_members(session, target.id)) + 1
         session.commit()
     return back("/admin/roster")
+
+
+# ---------- 순장: 우리 순 명단 ----------
+
+
+def cell_roster_back(request: Request, cell: Cell, msg: str = "") -> RedirectResponse:
+    return back("/cell/roster", cell=cell_param(request, cell), saved=msg)
+
+
+@app.get("/cell/roster", response_class=HTMLResponse)
+def cell_roster(request: Request, cell: int | None = None, session: Session = Depends(get_session)):
+    the_cell = resolve_cell(request, session, cell)
+    return render(
+        request,
+        "cell_roster.html",
+        nav="cell_roster",
+        cell=the_cell,
+        cells=cell_choices(session, today_kst(), the_cell),
+        members=cell_members(session, the_cell.id),
+        saved=request.query_params.get("saved"),
+    )
+
+
+@app.post("/cell/members")
+def cell_members_add(
+    request: Request,
+    names: str = Form(""),
+    newcomer: str = Form(""),
+    cell: int | None = Form(None),
+    session: Session = Depends(get_session),
+):
+    the_cell = resolve_cell(request, session, cell)
+    picked = split_names(names)[:50]
+    if not picked:
+        return cell_roster_back(request, the_cell)
+    before = len(cell_members(session, the_cell.id))
+    add_members(session, the_cell, picked, newcomer=bool(newcomer), start_day=default_day())
+    session.commit()
+    added = len(cell_members(session, the_cell.id)) - before
+    return cell_roster_back(request, the_cell, f"{added}명을 명단에 넣었어요" if added else "이미 명단에 있는 이름이에요")
+
+
+@app.post("/cell/members/{member_id}/update")
+def cell_member_update(
+    request: Request,
+    member_id: int,
+    name: str = Form(...),
+    newcomer: str = Form(""),
+    cell: int | None = Form(None),
+    session: Session = Depends(get_session),
+):
+    the_cell = resolve_cell(request, session, cell)
+    member = check_member(session, the_cell, member_id)
+    new_name = name_key(name)[:NAME_MAX]
+    if not new_name:
+        return cell_roster_back(request, the_cell, "이름을 비워 둘 수 없어요")
+    # Same name in one cell gets merged into one person at startup, so don't let a rename collide.
+    clash = session.scalars(
+        select(Member).where(Member.cell_id == the_cell.id, Member.id != member.id)
+    ).all()
+    if any(name_key(m.name) == new_name for m in clash):
+        return cell_roster_back(request, the_cell, f"{new_name}은(는) 이미 이 순에 있는 이름이에요")
+    member.name = new_name
+    member.is_newcomer = bool(newcomer)
+    session.commit()
+    return cell_roster_back(request, the_cell, f"{new_name} 정보를 저장했어요")
+
+
+@app.post("/cell/members/{member_id}/delete")
+def cell_member_delete(
+    request: Request, member_id: int, cell: int | None = Form(None), session: Session = Depends(get_session)
+):
+    the_cell = resolve_cell(request, session, cell)
+    member = check_member(session, the_cell, member_id)
+    member.active = False
+    member.ended_on = today_kst()
+    session.commit()
+    return cell_roster_back(request, the_cell, f"{member.name}을(를) 명단에서 뺐어요. 지난 기록은 남아요")
 
 
 @app.post("/admin/members/{member_id}/delete")

@@ -4,7 +4,8 @@
 
   <section class="card p-4 sm:p-5">
     <div class="flex items-center justify-between gap-2">
-      <h2 class="font-bold">순원 <span class="text-bark-500">{{ members|length }}명</span></h2>
+      <h2 class="font-bold">순원 <span class="text-bark-500">{{ members|length }}명</span>
+        <a href="/cell/roster{{ '?cell=%d' % cell.id if role == 'admin' else '' }}" class="ml-1 text-xs font-semibold text-gold-600 hover:underline">명단 고치기</a></h2>
       <div class="flex gap-1.5">
         <button type="button" class="btn-ghost"
           hx-post="/check/all" hx-target="#check-panel" hx-swap="outerHTML"

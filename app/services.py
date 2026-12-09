@@ -63,7 +63,7 @@ def name_key(name: str) -> str:
 
 
 def parse_name(token: str) -> tuple[str, bool]:
-    """'박지혁(새가족)' -> ('박지혁', True). 역할 표시만 있는 토큰은 ('', False)."""
+    """'차은결(새가족)' -> ('차은결', True). 역할 표시만 있는 토큰은 ('', False)."""
     token = clean_text(token).strip()
     newcomer = any(w in token for w in ("새가족", "새친구")) and bool(_ANNOTATION.search(token))
     name = name_key(token)
@@ -88,7 +88,7 @@ def split_names_with_flags(raw: str) -> list[tuple[str, bool]]:
 
 
 def cell_display_name(raw: str) -> tuple[str, str]:
-    """'허성혜', '허성혜순', '허성혜 순' -> ('허성혜순', '허성혜')."""
+    """'윤새봄', '윤새봄순', '윤새봄 순' -> ('윤새봄순', '윤새봄')."""
     raw = name_key(raw)[:NAME_MAX]
     leader = raw[:-1] if raw.endswith("순") and len(raw) > 2 else raw
     return f"{leader}순", leader
@@ -96,7 +96,7 @@ def cell_display_name(raw: str) -> tuple[str, str]:
 
 def parse_roster(text: str) -> list[tuple[str, str, list[str], set[str]]]:
     """
-    한 줄에 한 순씩:  허성혜순: 허성혜, 박지혁, 안해성
+    한 줄에 한 순씩:  윤새봄순: 윤새봄, 차은결, 백도윤
     콜론 앞은 순 이름(또는 순장 이름), 뒤는 순원 명단(쉼표·공백 구분)입니다.
     """
     result = []
@@ -112,7 +112,7 @@ def parse_roster(text: str) -> list[tuple[str, str, list[str], set[str]]]:
         members = [n for n, _ in parsed]
         newcomers = {n for n, flag in parsed if flag}
         if leader and leader not in members:
-            # '성혜순: 허성혜, …' — the header uses the given name of someone already listed.
+            # '새봄순: 윤새봄, …' — the header uses the given name of someone already listed.
             full = [n for n in members if len(leader) >= 2 and n.endswith(leader)]
             if len(full) == 1:
                 leader = full[0]
@@ -198,7 +198,7 @@ def add_members(
 
 def merge_duplicate_members(session: Session) -> int:
     """
-    같은 순에 같은 사람이 두 번 있으면('허성혜'와 '허성혜(순장)' 등) 하나로 합칩니다.
+    같은 순에 같은 사람이 두 번 있으면('윤새봄'와 '윤새봄(순장)' 등) 하나로 합칩니다.
     출석·메모·기도제목은 남기는 쪽으로 옮기고 겹치는 날은 하나만 둡니다.
     """
     merged = 0
@@ -207,7 +207,7 @@ def merge_duplicate_members(session: Session) -> int:
         groups.setdefault((m.cell_id, name_key(m.name)), []).append(m)
     cells = {c.id: c for c in session.scalars(select(Cell))}
     for (cell_id, key), members in list(groups.items()):
-        # A leader auto-added from a header like '성혜순' next to the listed '허성혜'.
+        # A leader auto-added from a header like '새봄순' next to the listed '윤새봄'.
         cell = cells.get(cell_id)
         if cell is None or len(members) != 1 or members[0].name != name_key(cell.leader) or len(key) < 2:
             continue

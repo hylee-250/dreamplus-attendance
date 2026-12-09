@@ -25,6 +25,10 @@ document.querySelectorAll("textarea.autogrow").forEach((ta) => {
   autoGrow(ta);
   ta.addEventListener("input", () => autoGrow(ta));
 });
+// Textareas inside a closed <details> measure 0px, so size them again when it opens.
+document.addEventListener("toggle", (e) => {
+  if (e.target.open) e.target.querySelectorAll("textarea.autogrow").forEach(autoGrow);
+}, true);
 
 document.addEventListener("click", async (e) => {
   const btn = e.target.closest("[data-copy]");

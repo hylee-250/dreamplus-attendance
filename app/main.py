@@ -480,6 +480,8 @@ def prayer_page(
         f"{the_cell.name} 기도제목 · {fmt_day(the_day)}",
         [(the_cell.name, [(m.name, prayers[m.id].content) for m in members if m.id in prayers])],
     )
+    report_month = min(reports.month_start(the_day), reports.month_start(today_kst()))
+    report_ctx = {f"r_{k}": v for k, v in report_form_context(session, the_cell, report_month).items()}
     return render(
         request,
         "prayer.html",
@@ -487,6 +489,9 @@ def prayer_page(
         cell=the_cell,
         cells=cell_choices(session, the_day, the_cell),
         members=members,
+        report_saved=request.query_params.get("report_saved"),
+        report_open=bool(request.query_params.get("report")),
+        **report_ctx,
         prayers=prayers,
         share_text=share_text,
         saved=request.query_params.get("saved"),
@@ -583,36 +588,39 @@ def reports_page(request: Request, cell: int | None = None, session: Session = D
     )
 
 
+def report_form_context(session: Session, cell: Cell, month: date) -> dict:
+    members = reports.month_members(session, cell, month)
+    notes = reports.member_notes(session, cell.id, month)
+    members += [m for mid in notes if (m := session.get(Member, mid)) and m not in members]
+    counts = reports.attendance_counts(session, [m.id for m in members], month, reports.next_month(month))
+    return {
+        "month": month,
+        "report": reports.report_for(session, cell.id, month),
+        "sections": reports.SECTIONS,
+        "members": members,
+        "notes": notes,
+        "meeting_days": reports.meeting_days(session, cell.id, month),
+        "counts": {m.id: counts.get((m.id, month), 0) for m in members},
+        "section_max": reports.SECTION_MAX,
+        "note_max": reports.MEMBER_NOTE_MAX,
+    }
+
+
 @app.get("/reports/write", response_class=HTMLResponse)
 def report_write(
     request: Request, month: str | None = None, cell: int | None = None, session: Session = Depends(get_session)
 ):
     the_cell = resolve_cell(request, session, cell)
     the_month = min(reports.parse_month(month), reports.month_start(today_kst()))
-    members = reports.month_members(session, the_cell, the_month)
-    notes = reports.member_notes(session, the_cell.id, the_month)
-    members += [m for mid in notes if (m := session.get(Member, mid)) and m not in members]
-    days = reports.meeting_days(session, the_cell.id, the_month)
-    counts = reports.attendance_counts(
-        session, [m.id for m in members], the_month, reports.next_month(the_month)
-    )
     return render(
         request,
         "report_write.html",
         nav="reports",
         cell=the_cell,
-        month=the_month,
         prev_month=reports.prev_month(the_month),
         next_month=reports.next_month(the_month),
         is_this_month=the_month == reports.month_start(today_kst()),
-        report=reports.report_for(session, the_cell.id, the_month),
-        sections=reports.SECTIONS,
-        members=members,
-        notes=notes,
-        meeting_days=days,
-        counts={m.id: counts.get((m.id, the_month), 0) for m in members},
-        section_max=reports.SECTION_MAX,
-        note_max=reports.MEMBER_NOTE_MAX,
+        **report_form_context(session, the_cell, the_month),
     )
 
 
@@ -628,6 +636,13 @@ async def report_save(request: Request, session: Session = Depends(get_session))
         if key.startswith("note_") and key.removeprefix("note_").isdigit():
             notes[int(key.removeprefix("note_"))] = str(value)
     reports.save_report(session, the_cell, the_month, sections, notes)
+    if form.get("back") == "prayer":
+        return back(
+            "/prayer",
+            day=parse_day(str(form.get("day") or "")).isoformat(),
+            cell=cell_param(request, the_cell),
+            report_saved=the_month.isoformat()[:7],
+        )
     return back("/reports", cell=cell_param(request, the_cell), saved=the_month.isoformat()[:7])
 
 

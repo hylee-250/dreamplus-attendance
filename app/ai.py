@@ -17,7 +17,7 @@ ORGANIZE_SYSTEM = """당신은 교회 대학청년부 순장을 돕는 비서입
 순장이 순모임에서 받아 적은 기도제목 메모(카톡 복붙, 줄임말, 섞인 순서 등)를 순원별로 정리합니다.
 
 규칙:
-- 순원 명단에 있는 이름과 매칭하세요. '성혜', '지혁이', '해성 형'처럼 이름 일부·애칭으로 불러도 명단의 정확한 이름으로 바꿉니다.
+- 순원 명단에 있는 이름과 매칭하세요. '새봄', '은결이', '도윤 형'처럼 이름 일부·애칭으로 불러도 명단의 정확한 이름으로 바꿉니다.
 - 명단에 없는 사람이면 메모에 적힌 이름을 그대로 쓰세요.
 - 각 사람의 기도제목은 '- '로 시작하는 짧은 항목들로 씁니다. 한 항목은 한 가지 제목만 담습니다.
 - 말투는 "~하도록", "~을 위해", "~할 수 있도록"처럼 기도제목에 쓰는 담백한 명사형 어미로 통일합니다.
@@ -98,7 +98,7 @@ def _explain(err: Exception) -> str:
     if status == 429:
         return "요청이 몰려 잠시 막혔어요. 조금 뒤에 다시 눌러 주세요."
     if status == 404 or (status == 400 and "model:" in text):
-        return f"모델 '{settings.claude_model}'을 쓸 수 없어요. CLAUDE_MODEL 값을 확인해 주세요. ({detail})"
+        return f"모델 '{settings.claude_model}'을 쓸 수 없어요. CLAUDE_MODEL·CLAUDE_FALLBACK_MODEL 값을 확인해 주세요. ({detail})"
     if status == 400:
         return f"Claude가 요청을 거부했어요. 개발자에게 아래 내용을 전달해 주세요. ({detail})"
     if status and status >= 500:
@@ -106,9 +106,24 @@ def _explain(err: Exception) -> str:
     return f"Claude API 호출에 실패했어요. ({type(err).__name__} {status or ''}: {detail})"
 
 
+def _model_unavailable(err: anthropic.APIError) -> bool:
+    status = getattr(err, "status_code", None)
+    return status == 404 or (status == 400 and "model" in str(err).lower())
+
+
 def _create(**kwargs):
+    models = [settings.claude_model]
+    if settings.claude_fallback_model and settings.claude_fallback_model != settings.claude_model:
+        models.append(settings.claude_fallback_model)
     try:
-        return _client().messages.create(model=settings.claude_model, **kwargs)
+        for i, model in enumerate(models):
+            try:
+                return _client().messages.create(model=model, **kwargs)
+            except anthropic.APIError as err:
+                if i + 1 < len(models) and _model_unavailable(err):
+                    log.warning("Model %s unavailable, retrying with %s: %s", model, models[i + 1], err)
+                    continue
+                raise
     except anthropic.APIError as err:
         raise AIError(_explain(err)) from err
     except Exception as err:  # SDK/transport errors outside APIError still need a readable message

@@ -39,7 +39,7 @@ FastAPI로 만들었고 Cloudtype에 배포하며 Neon(PostgreSQL)을 DB로 씁�
 | 기도제목 요약 (공통 주제·공동 기도제목·돌봄 대상) | 다락방장 | 버튼이 숨겨지고 모음 보기만 가능 |
 
 출석 체크와 이미지 저장에는 API가 필요 없습니다. API 키가 없거나 크레딧이 끝나도 앱은 그대로 동작합니다.
-기본 모델은 `claude-sonnet-5-5`이고 `CLAUDE_MODEL`로 바꿀 수 있습니다. 과도한 호출을 막으려고 서버 한 대당 시간당 120회로 제한합니다.
+기본 모델은 비용이 낮은 `claude-haiku-4-5`이고 `CLAUDE_MODEL`로 바꿀 수 있습니다. 그 모델을 쓸 수 없으면 `CLAUDE_FALLBACK_MODEL`(기본 `claude-sonnet-5-5`)로 한 번 더 시도합니다. 과도한 호출을 막으려고 서버 한 대당 시간당 120회로 제한합니다.
 
 > 기도제목 정리·요약을 누르면 그 내용이 Anthropic(Claude API)으로 전송됩니다. 순장들에게 미리 알려 주세요.
 
@@ -52,7 +52,8 @@ FastAPI로 만들었고 Cloudtype에 배포하며 Neon(PostgreSQL)을 DB로 씁�
 | `SECRET_KEY` | 로그인 쿠키 서명 키. 없으면 재시작할 때마다 모두 다시 로그인해야 합니다 |
 | `DATABASE_URL` | Neon 연결 문자열. 없으면 로컬 `local.db`(SQLite) |
 | `ANTHROPIC_API_KEY` | Claude API 키 (선택) |
-| `CLAUDE_MODEL` | 기본 `claude-sonnet-5-5` |
+| `CLAUDE_MODEL` | 기본 `claude-haiku-4-5` |
+| `CLAUDE_FALLBACK_MODEL` | `CLAUDE_MODEL`을 쓸 수 없을 때 대신 쓸 모델. 기본 `claude-sonnet-5-5` |
 | `BRAND`, `GROUP_NAME` | 화면·이미지 상단 이름 (기본 `DREAM PLUS`, `은혜다락방`) |
 | `AUTH_GRACE_MINUTES` | 코드를 넣은 뒤 다른 순으로 바꾸거나 나갔다 다시 들어올 때 코드를 다시 묻지 않는 시간(분). 기본 30 |
 
@@ -67,7 +68,7 @@ FastAPI로 만들었고 Cloudtype에 배포하며 Neon(PostgreSQL)을 DB로 씁�
 ```bash
 uv sync
 cp .env.example .env          # 필요한 값만 채우세요. 비워 두면 SQLite + 테스트 코드로 실행됩니다
-uv run python -m app.seed     # (선택) 은혜다락방 명단과 11/29 출결 샘플 넣기
+uv run python -m app.seed     # (선택) 가상의 예시 명단(가명)과 11/29 출결 넣기
 uv run uvicorn app.main:app --reload --port 8731
 ```
 
@@ -84,7 +85,7 @@ http://localhost:8731 을 엽니다. 테이블은 앱이 시작될 때 자동으
    2. **Dockerfile** 방식, Port `8000`.
    3. 환경 변수에 `LEADER_CODE`, `ADMIN_CODE`, `SECRET_KEY`, `DATABASE_URL`, `ANTHROPIC_API_KEY`를 넣습니다.
    4. 배포 후 `https://<도메인>/healthz`가 `{"ok": true}`면 성공입니다.
-3. 다락방장 코드로 들어가 **명단** 탭에서 명단을 붙여넣어 등록하거나, 로컬에서 `DATABASE_URL`을 Neon으로 맞추고 `uv run python -m app.seed --roster`를 한 번 실행합니다.
+3. 다락방장 코드로 들어가 **명단** 탭에서 명단을 붙여넣어 등록합니다. (`app.seed`는 가명으로 된 예시 데이터라서 실제 DB에는 넣지 마세요.)
 4. 순장들에게 주소와 순장 코드를 공유합니다. 휴대폰 브라우저의 "홈 화면에 추가"를 쓰면 앱처럼 쓸 수 있습니다.
 
 ## 구조
@@ -96,7 +97,7 @@ app/
   reports.py    월간 순보고서, 순원별 달마다 기록
   ai.py         Claude API 연동 (기도제목 정리·요약)과 키 없을 때의 대체 동작
   models.py     cell, member, attendance, attendance_note, cell_report, prayer_request, day_info, monthly_report, member_month_note
-  seed.py       은혜다락방 명단 · 11/29 출결 샘플
+  seed.py       가명으로 된 예시 명단 · 11/29 출결 (로컬 확인용)
   templates/    Jinja2 + HTMX 화면 (partials/report_card.html 이 저장되는 이미지 레이아웃)
   static/       CSS, JS(이미지 저장 포함), PWA 파일
 ```

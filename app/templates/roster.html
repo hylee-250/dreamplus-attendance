@@ -17,9 +17,9 @@
   <summary class="cursor-pointer list-none font-bold">명단 한 번에 붙여넣기</summary>
   <p class="mt-2 text-sm text-bark-600">한 줄에 한 순씩, <b>순 이름: 순원들</b> 형식으로 적어 주세요. 순장 이름은 자동으로 순원에 들어가요. 이미 있는 순에는 없는 이름만 더해져요.</p>
   <form method="post" action="/admin/roster/import" class="mt-3">
-    <textarea name="text" rows="7" class="field font-mono text-sm leading-relaxed" placeholder="허성혜순: 허성혜, 박지혁, 안해성, 박예린, 박주향
-강다연순: 강다연, 남윤찬, 남승택, 임하늘
-류시온순: 류시온 장한나 양현석"></textarea>
+    <textarea name="text" rows="7" class="field font-mono text-sm leading-relaxed" placeholder="윤새봄순: 윤새봄, 차은결, 백도윤, 서다온, 문하랑
+권이든순: 권이든, 진소율, 탁예준, 남궁별
+하지안순: 하지안 오세찬 마로아"></textarea>
     <button class="btn-primary mt-3">등록하기</button>
   </form>
 </details>
@@ -47,7 +47,7 @@
 {% endif %}
 
 <form method="post" action="/admin/cells" class="mt-4 flex gap-2">
-  <input name="name" required maxlength="20" class="field" placeholder="새 순 이름 (예: 김다빈순)">
+  <input name="name" required maxlength="20" class="field" placeholder="새 순 이름 (예: 하지안순)">
   <button class="btn-dark shrink-0">순 추가</button>
 </form>
 

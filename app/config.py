@@ -35,7 +35,11 @@ class Settings:
     secret_key: str = field(default_factory=lambda: _env("SECRET_KEY") or secrets.token_urlsafe(32))
     anthropic_api_key: str = field(default_factory=lambda: _env("ANTHROPIC_API_KEY").strip("\"'"))
     auth_grace_minutes: int = field(default_factory=lambda: int(_env("AUTH_GRACE_MINUTES") or 30))
-    claude_model: str = field(default_factory=lambda: _env("CLAUDE_MODEL") or "claude-sonnet-5-5")
+    # Sorting prayer notes by member is simple extraction, so the cheaper Haiku is enough.
+    claude_model: str = field(default_factory=lambda: _env("CLAUDE_MODEL") or "claude-haiku-4-5")
+    claude_fallback_model: str = field(
+        default_factory=lambda: _env("CLAUDE_FALLBACK_MODEL") or "claude-sonnet-5-5"
+    )
 
     @property
     def codes_configured(self) -> bool:

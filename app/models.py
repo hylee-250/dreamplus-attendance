@@ -11,7 +11,7 @@ def utcnow() -> datetime:
 
 
 class Cell(Base):
-    """순. 이름은 보통 순장 이름 + '순'(예: 허성혜순)."""
+    """순. 이름은 보통 순장 이름 + '순'(예: 윤새봄순)."""
 
     __tablename__ = "cell"
 

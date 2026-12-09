@@ -23,6 +23,37 @@
 <div class="mt-4 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800 ring-1 ring-emerald-200">기도제목을 저장했어요. 다락방장 화면에도 바로 모였어요.</div>
 {% endif %}
 
+{% if report_saved %}
+<div class="mt-4 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800 ring-1 ring-emerald-200">{{ report_saved[5:]|int }}월 순보고서를 제출했어요. 다락방장 화면에도 바로 보여요.</div>
+{% endif %}
+
+{% set r_written = r_report is not none or r_notes %}
+<details id="report-panel" class="group mt-4 rounded-2xl bg-white shadow-sm ring-1 ring-cream-200" {{ 'open' if report_open }}>
+  <summary class="flex cursor-pointer list-none flex-wrap items-center gap-3 p-4 sm:px-5 [&::-webkit-details-marker]:hidden">
+    <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-bark-800 text-cream-50">
+      <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.59a1 1 0 01.7.29l5.42 5.42a1 1 0 01.29.7V19a2 2 0 01-2 2z"/></svg>
+    </span>
+    <span class="min-w-0 flex-1">
+      <span class="block font-bold">{{ r_month | month }} 순보고서</span>
+      {% if r_written %}
+      <span class="block text-xs font-semibold text-emerald-700">제출 완료{% if r_report %} · {{ r_report.updated_at | time }}{% endif %} · 눌러서 고칠 수 있어요</span>
+      {% else %}
+      <span class="block text-xs text-gold-600">한 달에 한 번 · 아직 제출하지 않았어요</span>
+      {% endif %}
+    </span>
+    <span class="btn-dark pointer-events-none shrink-0 text-sm">
+      <span class="group-open:hidden">{{ "보고서 열기" if r_written else "순보고서 쓰기" }}</span>
+      <span class="hidden group-open:inline">접기</span>
+    </span>
+  </summary>
+  <div class="border-t border-cream-200 bg-cream-50/60 p-3 sm:p-4">
+    <p class="rounded-xl bg-gold-100/70 px-3 py-2 text-sm text-bark-800">질문은 참고용이에요. 편하게 쓰고, 쓸 게 없는 칸은 비워 두세요. 다른 달은 <a href="/reports{{ ('?cell=' ~ cell.id) if role == 'admin' }}" class="font-semibold underline">지난 보고서</a>에서 쓸 수 있어요.</p>
+    {% with month=r_month, report=r_report, sections=r_sections, members=r_members, notes=r_notes, meeting_days=r_meeting_days, counts=r_counts, section_max=r_section_max, note_max=r_note_max, back_day=day, form_class="mt-3" %}
+    {% include "partials/report_form.html" %}
+    {% endwith %}
+  </div>
+</details>
+
 <div class="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
   <section class="card p-4 sm:p-5 lg:sticky lg:top-20 lg:self-start">
     <div class="flex items-center gap-2">
@@ -33,9 +64,9 @@
     </div>
     <p class="mt-2 text-sm text-bark-600">순모임 때 적은 메모나 카톡 내용을 그대로 붙여넣으세요. 순원별로 나눠서 오른쪽 칸에 채워 드려요. 저장하기 전에 확인하고 고칠 수 있어요.</p>
     <textarea id="raw" rows="9" maxlength="{{ raw_max }}" class="field mt-3 font-[inherit] leading-relaxed" placeholder="예)
-성혜 - 졸업 논문 잘 마무리하도록, 부모님 건강
-지혁: 이번 주 면접! 떨지 않고 준비한 만큼 보여주기
-해성이는 요즘 너무 바빠서 말씀 읽을 시간 확보"></textarea>
+새봄 - 졸업 논문 잘 마무리하도록, 부모님 건강
+은결: 이번 주 면접! 떨지 않고 준비한 만큼 보여주기
+도윤이는 요즘 너무 바빠서 말씀 읽을 시간 확보"></textarea>
     <div class="mt-3 flex flex-wrap items-center gap-3">
       <button type="button" id="organize" class="btn-primary">
         <span class="when-idle">{{ "Claude로 정리하기" if settings.ai_enabled else "순원별로 나누기" }}</span>

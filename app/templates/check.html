@@ -44,7 +44,7 @@
       <form method="post" action="/check/newcomer" class="mt-3 flex gap-2">
         <input type="hidden" name="day" value="{{ day.isoformat() }}">
         {% if role == "admin" %}<input type="hidden" name="cell" value="{{ cell.id }}">{% endif %}
-        <input name="names" maxlength="120" required class="field" placeholder="예) 이상규">
+        <input name="names" maxlength="120" required class="field" placeholder="예) 진소율">
         <button class="btn-dark shrink-0">추가</button>
       </form>
     </section>

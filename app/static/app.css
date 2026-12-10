@@ -145,3 +145,8 @@ textarea.field { resize: vertical; }
   animation: toast-in 0.25s ease-out;
 }
 @keyframes toast-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+
+@media (max-width: 767px) {
+  body.is-typing .bottom-tabs { display: none; }
+  body.is-typing .save-bar { bottom: 0.75rem; }
+}

@@ -74,7 +74,7 @@
   </main>
 
   {% if role %}
-  <nav class="fixed inset-x-0 bottom-0 z-30 border-t border-cream-200 bg-white/95 backdrop-blur md:hidden" style="padding-bottom: env(safe-area-inset-bottom)">
+  <nav class="bottom-tabs fixed inset-x-0 bottom-0 z-30 border-t border-cream-200 bg-white/95 backdrop-blur md:hidden" style="padding-bottom: env(safe-area-inset-bottom)">
     <div class="mx-auto grid max-w-md" style="grid-template-columns: repeat({{ tabs|length }}, minmax(0, 1fr))">
       {% for key, href, label, icon in tabs %}
       <a href="{{ href }}" class="flex flex-col items-center gap-0.5 py-2 text-[11px] font-semibold {{ 'text-bark-800' if nav == key else 'text-bark-500/70' }}">

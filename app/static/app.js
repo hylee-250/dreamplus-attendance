@@ -17,6 +17,21 @@ document.body.addEventListener("toast", (e) => {
 document.body.addEventListener("htmx:responseError", () => showToast("저장하지 못했어요. 잠시 후 다시 시도해 주세요."));
 document.body.addEventListener("htmx:sendError", () => showToast("인터넷 연결을 확인해 주세요."));
 
+// Phone keyboards lift a fixed bottom bar into the middle of the text being written, so hide the tabs while typing.
+const TYPING = 'textarea, select, input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="hidden"])';
+let typingTimer;
+document.addEventListener("focusin", (e) => {
+  if (!e.target.matches?.(TYPING)) return;
+  clearTimeout(typingTimer);
+  document.body.classList.add("is-typing");
+});
+document.addEventListener("focusout", () => {
+  // Focus jumping between fields fires focusout then focusin; wait so the tabs don't flash.
+  typingTimer = setTimeout(() => {
+    if (!document.activeElement?.matches?.(TYPING)) document.body.classList.remove("is-typing");
+  }, 150);
+});
+
 function autoGrow(ta) {
   ta.style.height = "auto";
   ta.style.height = ta.scrollHeight + 2 + "px";
